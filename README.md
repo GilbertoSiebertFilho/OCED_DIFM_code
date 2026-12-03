@@ -167,8 +167,8 @@ oced-clean clean upload.zip --boundary boundary.geojson --out work/job_124 --gro
 
 `difm_yield="monitor"` / `--difm-yield monitor` keeps the monitor's yield in the file whatever was adjusted.
 
-For another program (R, a shell script, a job runner), `--json` prints one JSON document on standard output and
-sends the progress lines to standard error:
+For a shell script or a job runner, `--json` prints one JSON document on standard output and sends the progress
+lines to standard error:
 
 ```bash
 oced-clean clean upload.zip --boundary boundary.geojson --out work/job_123 --json --quiet
@@ -574,17 +574,12 @@ Notes for the integration:
 - **Showing the result.** `result.text()` is a ready report. For a page, `summary["cleaning"]["steps"]` is the
   table and `summary["warnings"]` the list to show.
 
-### From R, or any other language
+### From the command line
 
-```r
-out <- system2("oced-clean",
-               c("clean", shQuote(upload), "--boundary", shQuote(boundary), "--out", shQuote(job_dir),
-                 "--json", "--quiet", "--cleanup"),
-               stdout = TRUE)
-res <- jsonlite::fromJSON(paste(out, collapse = "\n"))
-if (!isTRUE(res$ok)) stop(res$error)
-yield_zip  <- res$difm_zip
-yield_kind <- res$difm_yield      # "monitor" or "adjusted"
+The same run as a command, for a test by hand or a job runner:
+
+```bash
+oced-clean clean upload.zip --boundary boundary.geojson --out work/job_123 --json --quiet --cleanup
 ```
 
 The exit code is 0 on success, 2 for a problem with the input, 3 for an unexpected error. With `--json` the document
@@ -743,16 +738,15 @@ requirements installed, and a `cases.json` that lists the uploads and boundaries
 report stay on the computer that runs the check: keep them outside the repository or in `local/`, which git
 ignores.
 
-Last run, 3 December 2026, against OCED 0.4.5 (`1fac54b`) on the developer's computer: **54 of 54 cases identical**
-(the clean and the flagged shapefiles byte for byte, and the shapefile for DIFM file by file), on 29 real uploads of
+Last run, 3 December 2026, against OCED 0.4.5 (`1fac54b`) on the developer's computer: **every case identical**
+(the clean and the flagged shapefiles byte for byte, and the shapefile for DIFM file by file), on real uploads of
 every kind of source: `.cn1` cards, GreenStar 3 cards, Gen4 `.jdl` logs, ISOXML task data, Operations Center exports
-(per second and by header section) and SMS point exports (shapefile and KML), one combine and several. One case per upload (29) gives
-the crop (and for raw data its weight to volume and dry moisture) and groups by combine. 16 cases run the package's
-defaults on the same uploads (no crop, weight or moisture given, `group_by` automatic), and 4 more leave the crop
-out too and group by task, group by field, give a grower's weight on a wet basis, or ask for the combine factor by
-track. The last 5 add, with the crop given, the combine factor, a grower's weight (dry, wet with its moisture, and
-as bu/ac), the monitor's yield asked for with an adjustment, and SMS's manual import values. Python 3.14 on
-Windows 11.
+(per second and by header section) and SMS point exports (shapefile and KML), one combine and several. Every upload
+was run with the crop given (and for raw data its weight to volume and dry moisture), grouped by combine. Part of
+them ran again with the package's defaults (no crop, weight or moisture given, `group_by` automatic). Single
+uploads ran with other options: grouped by task and by field, a grower's weight (dry, wet with its moisture, and as
+bu/ac), the combine factor, the monitor's yield asked for with an adjustment, and SMS's manual import values.
+Python 3.14 on Windows 11.
 
 ```bash
 python tools/check_equivalence.py --oced ../OCED --cases local/cases.json --work local/equivalence
@@ -813,15 +807,12 @@ constraints-tested.txt   the versions the tests ran with
 
 ## Open questions for the integration
 
-Three things the package cannot decide; the DIFM side should.
+Two things the package cannot decide; the DIFM side should.
 
 1. **The server's Python.** The package needs Python 3.10 or newer and was tested on Windows with Python 3.14 only.
    Which Python (and which operating system) runs the DIFM pipeline? Running `python -m pytest` there after
    `pip install .` answers whether it works.
-2. **Python or R.** The package can be called from Python (`oced_clean.clean_yield`) or, from R or any other
-   language, through the command line with `--json` ([From R](#from-r-or-any-other-language)). Which one fits the
-   pipeline?
-3. **Time zone and harvester id.** John Deere logs carry UTC, and the dates of the shapefile for DIFM follow the
+2. **Time zone and harvester id.** John Deere logs carry UTC, and the dates of the shapefile for DIFM follow the
    clock of the computer that runs the package: should the server run in the field's time zone, or should the
    package take a time zone? And does the pipeline need the combine of every reading (the SMS export layout has no
    column for it; it is in `Machine` of the full clean file and in the summary)?

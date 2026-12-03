@@ -6,7 +6,7 @@
     oced-clean version                                                      this package and the OCED engine it carries
 
 With --json the result is ONE JSON document on standard output and every progress line goes to standard error, so
-another program (R: system2 + jsonlite, a shell script, a job runner) can read the result without parsing text.
+another program (a shell script, a job runner) can read the result without parsing text.
 
 Exit codes: 0 done; 2 a problem with the input that the user can fix (the message says what; with --json it is
 {"ok": false, "error": ...}); 3 an unexpected error (the traceback is written to error_<time>.log in --out).
