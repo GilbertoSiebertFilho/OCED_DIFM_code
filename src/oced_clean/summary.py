@@ -31,6 +31,18 @@ IMPORT_WARNING = "import as SMS: "           # how a warning of the import start
 MANUAL_IMPORT_KEYS = ("use_manual_swath", "manual_swath_ft", "use_manual_moisture", "manual_moisture_pct",
                       "start_delay_s", "stop_delay_s", "flow_shift_s")
 ATTRIBUTE_STEP = {"moisture": "Moisture", "speed": "Speed", "dry yield": "Dry yield"}
+# a manual value and the switch that puts it in force: with the switch off the value is not used (the engine still
+# resolves a default for it), so the summary shows None there
+MANUAL_SWITCH = {"manual_swath_ft": "use_manual_swath", "manual_moisture_pct": "use_manual_moisture"}
+
+
+def _manual_in_force(resolved):
+    """The manual values of the import as SMS, with a manual swath or moisture shown only when switched on."""
+    out = {k: resolved.get(k) for k in MANUAL_IMPORT_KEYS}
+    for value, switch in MANUAL_SWITCH.items():
+        if not out.get(switch):
+            out[value] = None
+    return out
 
 
 def _plain(v):
@@ -283,7 +295,7 @@ def build(R: dict, files: dict, dataset: dict, units: list, unit_note: str, deco
             "values_from": imp.get("sources"), "sms_product": imp.get("sms_product"),
             "readings_in": imp.get("n_all"), "readings_imported": imp.get("n_in"),
             "left_out": left, "notes": list(imp.get("notes") or []),
-            "manual": ({k: (imp.get("resolved") or {}).get(k) for k in MANUAL_IMPORT_KEYS} if imp else None),
+            "manual": (_manual_in_force(imp.get("resolved") or {}) if imp else None),
             "warnings": list(imp.get("warnings") or []),
         },
         "boundary": ({"file": os.path.basename(boundary), "area_ac": A.get("area_ac"),

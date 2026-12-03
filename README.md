@@ -22,7 +22,8 @@ the existing pipeline, where the SMS shapefile export goes today
 
 The rules are those of OCED (Olds College Extract Data), the app the Olds College OFPE team cleans its trials with.
 The engine inside this package (`src/oced_clean/_engine`) is copied from the OCED repository by a script and is not
-edited here, so that this package and the app give the same clean file for the same input and settings; the checks
+edited here (the script only renames the imports, makes the scikit-image import lazy and switches off the PDF reports, see
+[Updating the engine](#updating-the-engine-when-oced-changes)), so that this package and the app give the same clean file for the same input and settings; the checks
 that hold it to that are under [Tests](#tests). `oced-clean version` prints the OCED version and commit the engine
 comes from.
 
@@ -58,7 +59,10 @@ What changed from the previous version of this package (OCED 0.3.0 inside), all 
 - The decoders changed in OCED: John Deere raw files are read as SMS reads them (0.3.8), a Case IH / New Holland
   mass-flow count of 65535 is read as no flow and the reading kept, and GreenStar 3 moisture is matched to the
   readings one to one (0.4.1). The readings decoded from the same card can differ from the previous version.
-- The equivalence check now also compares the shapefile for DIFM with the one OCED's app writes.
+- The equivalence check now also compares the shapefile for DIFM with the one OCED's own writer gives, called with
+  the arguments OCED's app gives it (see [The check against OCED on real data](#the-check-against-oced-on-real-data)).
+- The summary's `import.manual` shows `null` for a manual swath or moisture whose switch is off (before, it showed
+  the default value the engine resolves, which is not used).
 
 Every other option and every name of the result is the same as before.
 
@@ -99,6 +103,10 @@ Or straight from GitHub, without a clone:
 ```bash
 .venv/bin/pip install "git+https://github.com/GilbertoSiebertFilho/OCED_DIFM_code.git"
 ```
+
+This installs the package only, without the tests; to run the tests, clone the repository and install from the
+clone as above. Either way, `oced-clean version` prints the OCED version and commit the engine comes from: check
+that it is the one in [Status](#status).
 
 Dependencies, all installed by pip: numpy, pandas, geopandas, shapely, pyogrio, pyproj, scipy. Nothing else: no
 Streamlit, no matplotlib, no PDF library, no scikit-image, no R.
@@ -487,7 +495,7 @@ The keys of the summary:
 |---|---|
 | `package` | name and version of this package; `engine`: OCED version, commit, commit date |
 | `input` | `dataset` (label), `kind` (`raw` or `export`), `format`, `units` (the units read, each with `share_inside_boundary`), `readings_decoded`, `decoded_totals` (area, wet lb, wet bu, dry bu), `time_basis`, `crop` |
-| `import` | `settings` (one line), `values` (product, lb/bu, dry moisture, min, max, expand), `values_from` (where each value came from), `sms_product`, `readings_in`, `readings_imported`, `left_out` (reason: count), `manual` (the manual swath and moisture, the delays and the flow shift in force), `warnings` (the import's checks of the file's units) |
+| `import` | `settings` (one line), `values` (product, lb/bu, dry moisture, min, max, expand), `values_from` (where each value came from), `sms_product`, `readings_in`, `readings_imported`, `left_out` (reason: count), `manual` (the manual swath and moisture, the delays and the flow shift in force; `manual_swath_ft` and `manual_moisture_pct` are `null` when their `use_manual_*` switch is off), `warnings` (the import's checks of the file's units) |
 | `boundary` | `file`, `area_ac`, `polygons`, `trial_design`, `plots`, `readings_outside`; `null` when no boundary was given |
 | `cleaning` | `order`, `k_sd`, `second_yield_pass_when_sd_drop_pct_above`, `group_by`, `groups`, `yield_passes`, `readings_in`, `readings_in_boundary`, `readings_kept`, `steps`, `combines` |
 | `cleaning.steps[]` | one row per step and group, in the order they ran: `step`, `name`, `group`, `attribute`, `unit`, `readings_before`, `mean`, `sd`, `lower`, `upper`, `removed`, `remaining`, and for S3 to S5 `sd_after`, `sd_drop_pct`, `no_value` |
@@ -727,17 +735,24 @@ repository, and none may be added.
 in its own process, and compares the clean and the flagged shapefiles byte for byte, and the shapefile for DIFM
 (every file in the zip byte for byte, and the zip's entries). OCED's command line does not write the shapefile for
 DIFM: `tools/oced_reference_run.py` runs OCED's command line inside the OCED clone and then writes that file with
-OCED's own writer, with the arguments OCED's app gives it. The check needs a clone of OCED with OCED's own
+OCED's own writer, with the arguments OCED's app gives it. So the reference is OCED's command line, not the
+Streamlit app itself: the app builds its cleaning settings a little differently (it passes the import's weight and
+moisture to the cleaning only when the import converted the yields), and that the app and OCED's command line give
+the same clean file is held by OCED's own tests of the app against its command line. The check needs a clone of OCED with OCED's own
 requirements installed, and a `cases.json` that lists the uploads and boundaries. Real data, the cases file and the
 report stay on the computer that runs the check: keep them outside the repository or in `local/`, which git
 ignores.
 
-Last run, 3 December 2026, against OCED 0.4.5 (`1fac54b`) on the developer's computer: **34 of 34 cases identical** (the clean and the flagged
-shapefiles byte for byte, and the shapefile for DIFM file by file), on 29 real uploads of every kind of source:
-`.cn1` cards, GreenStar 3 cards, Gen4 `.jdl` logs, ISOXML task data, Operations Center exports (per second and by
-header section) and SMS point exports (shapefile and KML), one combine and several; 5 of the cases repeat an upload
-with the combine factor, a grower's weight (dry, wet with its moisture, and as bu/ac), the monitor's yield asked for
-with an adjustment, and SMS's manual import values. Python 3.14 on Windows 11.
+Last run, 3 December 2026, against OCED 0.4.5 (`1fac54b`) on the developer's computer: **54 of 54 cases identical**
+(the clean and the flagged shapefiles byte for byte, and the shapefile for DIFM file by file), on 29 real uploads of
+every kind of source: `.cn1` cards, GreenStar 3 cards, Gen4 `.jdl` logs, ISOXML task data, Operations Center exports
+(per second and by header section) and SMS point exports (shapefile and KML), one combine and several. One case per upload (29) gives
+the crop (and for raw data its weight to volume and dry moisture) and groups by combine. 16 cases run the package's
+defaults on the same uploads (no crop, weight or moisture given, `group_by` automatic), and 4 more leave the crop
+out too and group by task, group by field, give a grower's weight on a wet basis, or ask for the combine factor by
+track. The last 5 add, with the crop given, the combine factor, a grower's weight (dry, wet with its moisture, and
+as bu/ac), the monitor's yield asked for with an adjustment, and SMS's manual import values. Python 3.14 on
+Windows 11.
 
 ```bash
 python tools/check_equivalence.py --oced ../OCED --cases local/cases.json --work local/equivalence

@@ -68,6 +68,9 @@ def test_a_point_export_is_imported_as_smss_generic_import(field, field_run):
     assert P["values"]["expand_dry_moisture"] is False
     assert P["readings_in"] == P["readings_imported"] == field["n"] and P["left_out"] == {}
     assert P["manual"]["use_manual_swath"] is False and P["manual"]["start_delay_s"] == 0.0
+    # a manual swath or moisture that is switched off is not in force: the summary shows none
+    assert P["manual"]["use_manual_moisture"] is False
+    assert P["manual"]["manual_swath_ft"] is None and P["manual"]["manual_moisture_pct"] is None
 
 
 def test_import_as_sms_leaves_out_the_readings_below_the_minimum(field, tmp_path):
