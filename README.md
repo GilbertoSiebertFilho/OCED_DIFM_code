@@ -28,29 +28,39 @@ comes from.
 
 ## Status
 
-12 November 2026. The package runs from this repository: it carries the engine of OCED 0.3.0
-(`oced-clean version` prints the commit).
+3 December 2026. The package carries the engine of **OCED 0.4.5** (commit `1fac54b`; `oced-clean version` prints
+it). Package version 0.2.0.
 
 | Part | State |
 |---|---|
-| The library, the command line and the summary (`src/oced_clean/`) | written |
-| The cleaning engine (`src/oced_clean/_engine/`) and OCED's synthetic-data generators (`tests/oced_synthetic/`) | copied from OCED 0.3.0 by `tools/sync_engine.py` |
-| Sources read | a `.cn1` card, a GreenStar 3 card, Gen4 `.jdl` logs, ISOXML task data, an Operations Center export, a yield point shapefile |
+| The library, the command line and the summary (`src/oced_clean/`) | written; follows OCED 0.4.5's own command line step by step |
+| The cleaning engine (`src/oced_clean/_engine/`) and OCED's synthetic-data generators (`tests/oced_synthetic/`) | copied from OCED 0.4.5 by `tools/sync_engine.py` |
+| Sources read | a `.cn1` card, a GreenStar 3 card, Gen4 `.jdl` logs, ISOXML task data, an Operations Center export, a yield point shapefile (an SMS export, also as KML / KMZ) |
 | The shapefile for DIFM, in the SMS shapefile export layout, with the monitor's yield or the adjusted one | written by the engine, handed out as `result.difm_zip` |
-| The tests, on synthetic data (`tests/`) | 114, all pass on the developer's computer (Windows 11, Python 3.14) |
-| Install into a clean environment (`pip install .` with the versions of `constraints-tested.txt`) | done on the same computer: only the listed dependencies come in, `oced-clean version` answers, and 113 of the 114 tests pass against the installed package (the other one checks the copy inside a checkout of this repository, and passes there) |
-| The byte-for-byte comparison with OCED 0.3.0 on real raw data (`tools/check_equivalence.py`) | done on the developer's computer, on uploads of every kind of source (a `.cn1` card, a GreenStar 3 card, Gen4 `.jdl` logs, ISOXML task data, Operations Center exports by section, point exports), one combine and several: the clean and the flagged shapefiles are identical to OCED's, byte for byte, in every case. The shapefile for DIFM is not part of that comparison, because OCED's command line does not write it; where a file OCED itself had written for the same upload was at hand, the package's held the same readings with the same values |
+| The tests, on synthetic data (`tests/`) | all pass on the developer's computer (Windows 11, Python 3.14), also against a fresh `pip install .` |
+| The comparison with OCED 0.4.5 on real raw data (`tools/check_equivalence.py`) | done on the developer's computer: see [The check against OCED on real data](#the-check-against-oced-on-real-data) |
 | An upload of this package's shapefile for DIFM to the platform | not done yet |
-| Linux, and Python 3.10 to 3.13 | not run: see [Limits](#limits) |
+| Linux, and Python 3.10 to 3.13 | not run: see [Limits](#limits) and [Open questions](#open-questions-for-the-integration) |
 
-Changed on 11 November 2026, after a first upload to the platform: the file handed to DIFM is no longer OCED's full
-clean file. The platform takes that file at upload, but its Define Features page does not get through it (it has
-columns an SMS export does not have, and its time column is text). The same readings written in the layout of an
-SMS shapefile export go through. OCED 0.3.0 writes that file, and this package hands it out as `result.difm_zip`;
-see [The shapefile for DIFM](#the-shapefile-for-difm). The full clean file is still written, for checking.
+What changed from the previous version of this package (OCED 0.3.0 inside), all of it OCED's own change:
 
-Added on 12 November 2026: the choice between the monitor's yield and the adjusted one in that file
-([Adjustments](#3-adjustments-after-the-cleaning-on-request)), and ISOXML task data as a source.
+- **A point export is imported as SMS's generic import of a point file**: no minimum and no maximum yield, every
+  reading kept (OCED 0.3.1). Before, the product's minimum and maximum were applied. Raw monitor data is imported as
+  before.
+- **The grower's weight without a basis is dry** (at the dry moisture), or wet when its moisture is given (OCED
+  0.4.0). `weight_basis` now defaults to `None`, which means that rule; before, it defaulted to `"wet"`. Pass
+  `weight_basis="wet"` to keep the old behaviour.
+- **SMS's manual Processing Settings** can be given: `manual_swath`, `manual_moisture`, `start_delay`, `stop_delay`,
+  `flow_shift` (new options, the values OCED's command line and app take).
+- **A unit of a raw card left out by the boundary is said**: a task or combine with some of its readings inside the
+  boundary + 50 m, but under the 20 % that chooses a unit, is left out with a warning in the summary (before, it was
+  left out without a word).
+- The decoders changed in OCED: John Deere raw files are read as SMS reads them (0.3.8), a Case IH / New Holland
+  mass-flow count of 65535 is read as no flow and the reading kept, and GreenStar 3 moisture is matched to the
+  readings one to one (0.4.1). The readings decoded from the same card can differ from the previous version.
+- The equivalence check now also compares the shapefile for DIFM with the one OCED's app writes.
+
+Every other option and every name of the result is the same as before.
 
 ## Contents
 
@@ -67,6 +77,8 @@ Added on 12 November 2026: the choice between the monitor's yield and the adjust
 10. [Tests](#tests)
 11. [Updating the engine when OCED changes](#updating-the-engine-when-oced-changes)
 12. [Layout of the repository](#layout-of-the-repository)
+13. [Open questions for the integration](#open-questions-for-the-integration)
+14. [Reviewing and changing the package](#reviewing-and-changing-the-package)
 
 ## Install
 
@@ -81,6 +93,12 @@ python -m venv .venv
 ```
 
 (On Windows the second command is `.venv\Scripts\pip install .`)
+
+Or straight from GitHub, without a clone:
+
+```bash
+.venv/bin/pip install "git+https://github.com/GilbertoSiebertFilho/OCED_DIFM_code.git"
+```
 
 Dependencies, all installed by pip: numpy, pandas, geopandas, shapely, pyogrio, pyproj, scipy. Nothing else: no
 Streamlit, no matplotlib, no PDF library, no scikit-image, no R.
@@ -169,7 +187,9 @@ file are converted and read as a point export.
 
 A raw card usually holds many fields and seasons. The package reads it in **units**: one task (Case IH), or one
 combine and field and season (John Deere, ISOXML). The boundary chooses the units: every unit of the latest season with
-20 % or more of its readings inside the boundary (plus 50 m) is read. To choose by hand, use `units`, `field` or
+20 % or more of its readings inside the boundary (plus 50 m) is read. A unit with some readings inside but under
+20 % is left out, and a warning in the summary names it with its share (if that combine did cut part of the field,
+choose the units by hand). To choose by hand, use `units`, `field` or
 `year`; `oced-clean inspect` lists the units of an upload.
 
 One run cleans one harvest: one field, one crop, one season. Units of several fields, crops or seasons in one run
@@ -201,9 +221,15 @@ values SMS itself uses for each source, so the data that is cleaned is the data 
 | Setting | John Deere (GreenStar 3, Gen4, Operations Center) and ISOXML task data | Case IH / New Holland and other point files |
 |---|---|---|
 | Weight to volume (lb/bu) and dry moisture (%) | from the crop of the file | SMS's product table (below) |
-| Minimum yield volume | 5 bu/ac | the product's (5 bu/ac for cereals, 10 for canola and flax) |
-| Maximum yield volume | 10,000 bu/ac | the product's (300 wheat, 200 barley, 400 canola ...) |
+| Minimum yield volume | 5 bu/ac | Case IH / New Holland cards: the product's (5 bu/ac for cereals, 10 for canola and flax); point files: none (0) |
+| Maximum yield volume | 10,000 bu/ac | Case IH / New Holland cards: the product's (300 wheat, 200 barley, 400 canola ...); point files: none |
 | Expand dry moisture | off | off |
+| Manual swath, manual moisture | off | off |
+| Start delay, stop delay, flow shift | 0 s | 0 s |
+
+A point file (an Operations Center export, an SMS export, any other yield point shapefile) is imported as SMS's
+generic import of a point file: every reading is kept, the dry yield is computed again with the product's weight
+to volume and dry moisture. An Operations Center export takes its crop from its metadata.
 
 SMS's product table as the package holds it (`oced_clean._engine.sms_import.SMS_PRODUCTS`):
 
@@ -227,7 +253,12 @@ What the import does to the readings:
 - nothing else changes. The summary says how many readings were left out and where every value came from.
 
 Every value can be set by the caller (`product`, `weight_to_volume`, `dry_moisture`, `min_yield`, `max_yield`,
-`expand_dry_moisture`). A value given by the caller wins.
+`expand_dry_moisture`, and SMS's manual values `manual_swath`, `manual_moisture`, `start_delay`, `stop_delay`,
+`flow_shift`). A value given by the caller wins. The manual values do what SMS's do: the manual swath replaces the
+logged width and scales the per-area yields by logged / manual (the grain mass is kept); the manual moisture puts
+every reading at that moisture (used with two decimals) and computes the dry yield again; the delays leave out the
+first / last seconds of every pass; the flow shift moves the grain of a reading to the position logged that many
+seconds earlier (+) or later (-).
 
 ### 2. The SMS 3-sigma cleaning
 
@@ -280,7 +311,8 @@ whole-field means anyway, which OCED marks as a red light. `summary["adjustment"
 combine and the engine's sentence on why it was or was not applied.
 
 The grower's weight is the scale ticket of the field: `weight_unit` lb, kg, t (metric tonne), bu or bu/ac;
-`weight_basis` wet (as harvested) or dry (already at the dry moisture); `weight_moisture` when the ticket gives it.
+`weight_basis` dry (already at the dry moisture) or wet (as harvested), and when it is not given, OCED's rule: wet
+when `weight_moisture` is given, dry otherwise; `weight_moisture` when the ticket gives it.
 A weight is compared as a mass, in the bushel of the file itself.
 
 **Which yield goes to DIFM** is `difm_yield`:
@@ -424,7 +456,7 @@ removed the reading: `S0`, `S2`, `S3`, `S4`, `S5a` ...). The readings outside th
 test data (two made-up combines); every number in it is invented.
 
 ```
-oced-clean 0.1.0 (OCED engine 0.3.0, commit ............)
+oced-clean 0.2.0 (OCED engine 0.4.5, commit ............)
 input        Point export · Synthetic_two_combines.shp · 5,412 points
 import       5,412 of 5,412 readings; product wheat; weight to volume 60.00 lb/bu; dry moisture 13.50 %; ...
 boundary     boundary.geojson (33.17 ac)
@@ -455,7 +487,7 @@ The keys of the summary:
 |---|---|
 | `package` | name and version of this package; `engine`: OCED version, commit, commit date |
 | `input` | `dataset` (label), `kind` (`raw` or `export`), `format`, `units` (the units read, each with `share_inside_boundary`), `readings_decoded`, `decoded_totals` (area, wet lb, wet bu, dry bu), `time_basis`, `crop` |
-| `import` | `settings` (one line), `values` (product, lb/bu, dry moisture, min, max, expand), `values_from` (where each value came from), `sms_product`, `readings_in`, `readings_imported`, `left_out` (reason: count) |
+| `import` | `settings` (one line), `values` (product, lb/bu, dry moisture, min, max, expand), `values_from` (where each value came from), `sms_product`, `readings_in`, `readings_imported`, `left_out` (reason: count), `manual` (the manual swath and moisture, the delays and the flow shift in force), `warnings` (the import's checks of the file's units) |
 | `boundary` | `file`, `area_ac`, `polygons`, `trial_design`, `plots`, `readings_outside`; `null` when no boundary was given |
 | `cleaning` | `order`, `k_sd`, `second_yield_pass_when_sd_drop_pct_above`, `group_by`, `groups`, `yield_passes`, `readings_in`, `readings_in_boundary`, `readings_kept`, `steps`, `combines` |
 | `cleaning.steps[]` | one row per step and group, in the order they ran: `step`, `name`, `group`, `attribute`, `unit`, `readings_before`, `mean`, `sd`, `lower`, `upper`, `removed`, `remaining`, and for S3 to S5 `sd_after`, `sd_drop_pct`, `no_value` |
@@ -580,10 +612,15 @@ is cleaned. In Python: `oced_clean.inspect_upload(inputs, work_dir, boundary)`.
 | `min_yield` | `--min-yield BU` | by source | import: minimum yield volume, bu/ac (0 = none) |
 | `max_yield` | `--max-yield BU` | by source | import: maximum yield volume, bu/ac |
 | `expand_dry_moisture` | `--expand-dry-moisture` | off | import: raise grain drier than the dry moisture to it |
+| `manual_swath` | `--manual-swath FT` | none | import: SMS's Use Manual Swath at this width, ft |
+| `manual_moisture` | `--manual-moisture PCT` | none | import: SMS's Use Manual Moisture, % (two decimals) |
+| `start_delay` | `--start-delay S` | 0 | import: SMS's Start Delay, s |
+| `stop_delay` | `--stop-delay S` | 0 | import: SMS's Stop Delay, s |
+| `flow_shift` | `--flow-shift S` | 0 | import: SMS's Flow Shift, s (+ earlier, - later) |
 | `group_by` | `--group-by` | `auto` | cleaning units: `auto` (per combine), `task`, `machine`, `field` |
 | `grower_weight` | `--grower-weight VALUE` | none | adjustment: the weight the grower got for the field, in `weight_unit` |
 | `weight_unit` | `--weight-unit` | `lb` | `lb`, `kg`, `t` (metric tonne), `bu`, `bu/ac` (the grower's yield per acre) |
-| `weight_basis` | `--weight-basis` | `wet` | `wet` (as harvested) or `dry` (already at the dry moisture) |
+| `weight_basis` | `--weight-basis` | wet with `weight_moisture`, else dry | `dry` (already at the dry moisture) or `wet` (as harvested) |
 | `weight_moisture` | `--weight-moisture PCT` | none | moisture of the weighed grain, when the ticket gives it (wet basis only) |
 | `weight_area_ac` | `--weight-area-ac AC` | the boundary's area | with `bu/ac`: the acres the grower's yield is over |
 | `combine_factor` | `--combine-factor METHOD` | off | adjustment, several combines: `True` / `auto`, or `cells`, `track`, `point`, `machine` |
@@ -649,8 +686,9 @@ Read these before relying on the package.
 - **At least 30 readings** must survive, or no clean file is written.
 - **Not in this package** (they are in the OCED app): a scale weight per combine, the grower's weight used only as
   a check without leveling the map, the finer settings of the combine factor (its largest accepted size, whether
-  the weight may confirm a larger one), the cleaning of planter and sprayer files, the PDF report and the maps,
-  writing the clean data back in the monitor's own format.
+  the weight may confirm a larger one), readings removed or kept by hand, the small-area cut of plots after the
+  cleaning, management zone maps, the harvest replay, the cleaning of planter and sprayer files, the PDF report and
+  the maps, writing the clean data back in the monitor's own format.
 - **The adjustments are OCED's, not SMS's.** The SMS 3-sigma sequence is what was compared with Ag Leader SMS. The
   combine factor and the level of the grower's weight come after it and are not part of that comparison; the
   monitor's yield can always be asked for (`difm_yield="monitor"`).
@@ -677,7 +715,7 @@ repository, and none may be added.
 | `tests/test_difm_file.py` | the shapefile for DIFM: the eighteen columns in order, their DBF types read from the file header, the two date fields, the `.prj`, the zip and its name, and that it holds the readings and values of the full clean file. The adjusted file: `Yld_Vol_Dr` is the adjusted column, the three other yield columns carry the same factor reading by reading, and every other field is byte for byte the monitor file's. The monitor file of a run with a grower's weight: the same records as the file of a run without one |
 | `tests/test_rules.py` | the rules, against a second statement of them written in `tests/helpers.py`: order, mean ± 3 SD recomputed before every step, the 25 % rule, one unit per combine, per task, per field |
 | `tests/test_raw_formats.py` | one synthetic upload per format through the whole route: `.cn1` card (also in capitals, also zipped), Gen4 `.jdl` logs, GreenStar 3 card, ISOXML task data (also zipped), Operations Center export by section |
-| `tests/test_parity.py` | `clean_yield` against the engine's own command line: the clean and flagged shapefiles byte for byte, for every format, and with a grower's weight and a combine factor |
+| `tests/test_parity.py` | `clean_yield` against the engine's own command line: the clean and flagged shapefiles byte for byte, for every format, with a grower's weight (also without its basis) and a combine factor, with SMS's manual import values, and a card whose second task has a few readings inside the boundary (left out and said) |
 | `tests/test_errors.py` | every refusal in the table above |
 | `tests/test_cli.py` | the command line, `--json`, the exit codes |
 | `tests/test_lean.py` | a run loads no plotting, PDF or image library and writes no figure |
@@ -686,10 +724,20 @@ repository, and none may be added.
 ### The check against OCED on real data
 
 `tools/check_equivalence.py` cleans the same raw data with this package and with an unmodified clone of OCED, each
-in its own process, and compares the clean and the flagged shapefiles byte for byte. It needs a clone of OCED with
-OCED's own requirements installed, and a `cases.json` that lists the uploads and boundaries. Real data, the cases
-file and the report stay on the computer that runs the check: keep them outside the repository or in `local/`,
-which git ignores.
+in its own process, and compares the clean and the flagged shapefiles byte for byte, and the shapefile for DIFM
+(every file in the zip byte for byte, and the zip's entries). OCED's command line does not write the shapefile for
+DIFM: `tools/oced_reference_run.py` runs OCED's command line inside the OCED clone and then writes that file with
+OCED's own writer, with the arguments OCED's app gives it. The check needs a clone of OCED with OCED's own
+requirements installed, and a `cases.json` that lists the uploads and boundaries. Real data, the cases file and the
+report stay on the computer that runs the check: keep them outside the repository or in `local/`, which git
+ignores.
+
+Last run, 3 December 2026, against OCED 0.4.5 (`1fac54b`) on the developer's computer: **34 of 34 cases identical** (the clean and the flagged
+shapefiles byte for byte, and the shapefile for DIFM file by file), on 29 real uploads of every kind of source:
+`.cn1` cards, GreenStar 3 cards, Gen4 `.jdl` logs, ISOXML task data, Operations Center exports (per second and by
+header section) and SMS point exports (shapefile and KML), one combine and several; 5 of the cases repeat an upload
+with the combine factor, a grower's weight (dry, wet with its moisture, and as bu/ac), the monitor's yield asked for
+with an adjustment, and SMS's manual import values. Python 3.14 on Windows 11.
 
 ```bash
 python tools/check_equivalence.py --oced ../OCED --cases local/cases.json --work local/equivalence
@@ -714,9 +762,12 @@ python tools/check_equivalence.py --oced ../OCED --cases local/cases.json --work
 The sync reads the files from the commit itself, applies the three changes listed at the top of
 `tools/sync_engine.py` (the package name in the import lines, a lazy import of scikit-image, do-nothing modules in
 place of the two PDF reports) and writes `src/oced_clean/_engine/ENGINE_SOURCE.json` with the commit and the hash of
-every file. It stops with a message if OCED changed in a place one of those changes touches, or if a copied module
-or a copied test generator starts to import a module that is not copied. `python tools/sync_engine.py --check`
-verifies that nobody edited the copy.
+every file. Line endings are kept as the commit holds them (some of OCED's files have CRLF). It stops with a message
+if OCED changed in a place one of those changes touches, or if a copied module or a copied test generator starts to
+import a module that is not copied. The parts of OCED that the cleaning never runs and that the engine imports only
+inside a function (the small-area cut, the management zones, the replay: `LAZY_NOT_COPIED` in the sync) are not
+copied; the sync stops if one of them starts to be imported at the top of a module. `python tools/sync_engine.py
+--check` verifies that nobody edited the copy.
 
 A format OCED gains comes in by itself: the sync copies every decoder the engine's own list names, and says so. Two
 things are then left to do by hand, and a test fails until the first is done: a synthetic upload of the new format
@@ -740,6 +791,29 @@ src/oced_clean/
 tools/
   sync_engine.py        copy the engine from an OCED clone
   check_equivalence.py  this package against OCED on your own data
+  oced_reference_run.py OCED's own run of one case (its command line, then its writer of the shapefile for DIFM)
 tests/            synthetic data only; tests/oced_synthetic/ holds OCED's own generators, copied by the sync
 constraints-tested.txt   the versions the tests ran with
 ```
+
+## Open questions for the integration
+
+Three things the package cannot decide; the DIFM side should.
+
+1. **The server's Python.** The package needs Python 3.10 or newer and was tested on Windows with Python 3.14 only.
+   Which Python (and which operating system) runs the DIFM pipeline? Running `python -m pytest` there after
+   `pip install .` answers whether it works.
+2. **Python or R.** The package can be called from Python (`oced_clean.clean_yield`) or, from R or any other
+   language, through the command line with `--json` ([From R](#from-r-or-any-other-language)). Which one fits the
+   pipeline?
+3. **Time zone and harvester id.** John Deere logs carry UTC, and the dates of the shapefile for DIFM follow the
+   clock of the computer that runs the package: should the server run in the field's time zone, or should the
+   package take a time zone? And does the pipeline need the combine of every reading (the SMS export layout has no
+   column for it; it is in `Machine` of the full clean file and in the summary)?
+
+## Reviewing and changing the package
+
+Questions and proposals go to the GitHub repository as issues; changes as pull requests. The cleaning rules
+themselves (everything under `src/oced_clean/_engine/`) are OCED's: a change there is made in OCED first and comes
+here with `tools/sync_engine.py`, so that the app and this package keep giving the same file. Changes to the
+library, the command line, the summary, the tests and the documentation are made here.

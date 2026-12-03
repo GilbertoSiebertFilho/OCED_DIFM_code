@@ -26,6 +26,10 @@ from . import __about__
 
 STEP_NAMES = {"S0": "Import check", "S1": "Clip to field boundary", "S2": "Optimize Swath Widths"}
 DIFM_WARNING = "shapefile for DIFM: "       # how a warning of the DIFM writer starts in the summary's warnings
+IMPORT_WARNING = "import as SMS: "           # how a warning of the import starts there
+# the manual values of the import as SMS (SMS's Processing Settings typed by hand; off / 0 by default)
+MANUAL_IMPORT_KEYS = ("use_manual_swath", "manual_swath_ft", "use_manual_moisture", "manual_moisture_pct",
+                      "start_delay_s", "stop_delay_s", "flow_shift_s")
 ATTRIBUTE_STEP = {"moisture": "Moisture", "speed": "Speed", "dry yield": "Dry yield"}
 
 
@@ -230,6 +234,16 @@ def _difm_file(W: dict | None, which: str | None, asked: str | None, R: dict) ->
     return d
 
 
+def _warnings(R: dict, imp: dict, difm: dict | None) -> list:
+    """The engine's warnings, then those of the import as SMS it does not repeat (the units of the file), then the
+    writer's of the shapefile for DIFM."""
+    out = list(R.get("warnings") or [])
+    for w in imp.get("warnings") or []:
+        if not any(str(w) in str(x) for x in out):
+            out.append(IMPORT_WARNING + str(w))
+    return out + [DIFM_WARNING + w for w in (difm or {}).get("warnings") or []]
+
+
 def build(R: dict, files: dict, dataset: dict, units: list, unit_note: str, decode_report: dict | None,
           import_record: dict | None, boundary: str | None, notes: list | None = None, difm: dict | None = None,
           difm_yield: str | None = None, difm_yield_asked: str | None = None) -> dict:
@@ -269,6 +283,8 @@ def build(R: dict, files: dict, dataset: dict, units: list, unit_note: str, deco
             "values_from": imp.get("sources"), "sms_product": imp.get("sms_product"),
             "readings_in": imp.get("n_all"), "readings_imported": imp.get("n_in"),
             "left_out": left, "notes": list(imp.get("notes") or []),
+            "manual": ({k: (imp.get("resolved") or {}).get(k) for k in MANUAL_IMPORT_KEYS} if imp else None),
+            "warnings": list(imp.get("warnings") or []),
         },
         "boundary": ({"file": os.path.basename(boundary), "area_ac": A.get("area_ac"),
                       "polygons": A.get("n_polygons"), "trial_design": bool(A.get("plan")),
@@ -306,7 +322,7 @@ def build(R: dict, files: dict, dataset: dict, units: list, unit_note: str, deco
                   "engine_json": files.get("json"), "output_dir": files.get("dir")},
         # the engine's warnings of the cleaning, then those of its writer of the shapefile for DIFM (a reading
         # without moisture or swath width, which DIFM is to have mapped; without a date or a yield; a zip too large)
-        "warnings": list(R.get("warnings") or []) + [DIFM_WARNING + w for w in (difm or {}).get("warnings") or []],
+        "warnings": _warnings(R, imp, difm),
         "checks": list(R.get("advice") or []),
         "notes": list(R.get("notes") or []) + [f"input: {n}" for n in (notes or [])],
     }

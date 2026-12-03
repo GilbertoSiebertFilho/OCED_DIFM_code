@@ -1,7 +1,7 @@
 {
- "commit": "86294533489ed27b59066deef47f968a6c7f3ca5",
- "commit_date": "2026-11-12T01:22:23-06:00",
- "commit_subject": "OCED 0.3.0: validated against SMS, ISOXML read, shapefile for DIFM, clean file in the monitor's format",
+ "commit": "1fac54bd884d812c58a21c593f047b7efef10e73",
+ "commit_date": "2026-12-01T23:58:25-06:00",
+ "commit_subject": "OCED 0.4.5: the small-area map of step 5 follows the figure shown (as SMS's query, cleaned map average, grain / ground) with the readings it counts strong and the others faint with the reason; step 1's 1 Yield data is never folded, in the same tinted panel as the other inputs",
  "decoders": [
   "cnh_cn1",
   "jd_jdl",
@@ -25,16 +25,16 @@
    "changes": [
     "package name: 1 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "b8fb523f622b2a84d35a6d37e1bc0dac739597f2a51977056a8c9a88ceca4a75",
-   "sha256_source": "b48a60150a24e51c05d0aaafec86751a7dfbc32e0b11207d296231e24196b65c",
+   "sha256": "a54c05439f22bcc92c2caa627839ae9ebedc70c85d7e6d060f0bc818b16e5a6a",
+   "sha256_source": "b4fdaaaf9e2c5926a88fd426f1677a79b5e2d315c0690a9c22c55b8691681a9a",
    "source": "engine/clean/aoi.py"
   },
   "clean/applied3s.py": {
    "changes": [
-    "package name: 7 import line(s) 'engine' -> 'oced_clean._engine'"
+    "package name: 9 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "aec1ba159deaf78b2d79883c9a5eb47f5a2bb73a79bddbcec4933c499065fe25",
-   "sha256_source": "4eea55e05cdb053bcc2dd2ecac879d0306889ff57abf0cc09e82a612caf8ff3e",
+   "sha256": "9655bf473ef75a8d1207b07a798dd05fddf22d1270fe95857769a8724c6e553d",
+   "sha256_source": "4386a51825fc47b405e4a504307015482ca6252d461c57d51660ae6a7bfb4caa",
    "source": "engine/clean/applied3s.py"
   },
   "clean/machines.py": {
@@ -45,20 +45,28 @@
    "sha256_source": "dc00ffea0232b0d60fb8265e8c51a9ffd37d89859bb2b8774822ef23dd0c777e",
    "source": "engine/clean/machines.py"
   },
+  "clean/manual_edits.py": {
+   "changes": [
+    "package name: 6 import line(s) 'engine' -> 'oced_clean._engine'"
+   ],
+   "sha256": "a96fdf39ca2a9c28470f2945f6ab44faf68c1f5419c6da89e9c2edd1e19827ab",
+   "sha256_source": "54c675c1a01555301ce5de7f30258b24af17d7a354756d49c39dfc2ebc06f4c7",
+   "source": "engine/clean/manual_edits.py"
+  },
   "clean/sessions.py": {
    "changes": [
     "package name: 2 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "b9e4922d4af5844add19a4c33b9f291ed6b5ccbd7c63aed92cdcc95e69e05242",
-   "sha256_source": "1980e1195260b8c5fec9184a0d3923fa136aad1f48debffab014b118d418bf32",
+   "sha256": "96b554b4c2eea1b15c666fc45159e3b2e98eb176e3a7b731d3550a4c2ef7f3de",
+   "sha256_source": "b48f7d450cc519ad81a47d4d48d0f5e59cadeb056fbdf951c75ed228a84619ed",
    "source": "engine/clean/sessions.py"
   },
   "clean/sms3sigma.py": {
    "changes": [
-    "package name: 2 import line(s) 'engine' -> 'oced_clean._engine'"
+    "package name: 3 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "c6d3766f31c96f83840a9a24c58840798c531f383cafab3ae5b68ea422bc8b65",
-   "sha256_source": "a9eea00532fe63e624094861f131c89a21a0cca7a27fc3fd9f5687e5b5e30867",
+   "sha256": "e0a000983b45972c991cf1466bc2c781128800f3d930a61ae00073ea7d515b7e",
+   "sha256_source": "80e29e9e6885c67a6785ad1d6d862df388633c7286ce3e856605ec4f9d6f2f26",
    "source": "engine/clean/sms3sigma.py"
   },
   "clean/sms_swath.py": {
@@ -70,18 +78,18 @@
   "clean/yield_clean.py": {
    "changes": [
     "scikit-image imported only when the overlap raster of OCED's other cleaning method runs (never here)",
-    "package name: 8 import line(s) 'engine' -> 'oced_clean._engine'"
+    "package name: 12 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "4c7a58beb1e127e15118a05c79f73242d05d587cf0d74340f0d095f412585207",
-   "sha256_source": "e196c5d9ec60767bbbaf77acc5a3ca4d1afad32271147cd96057dd8455088d2d",
+   "sha256": "69eb03aff1663ff27162bf922e7c197efa48f1e78ecadef7857a7cde74ac6983",
+   "sha256_source": "edc7cf5a4c558729ffd6c8d21924ef5540ac4fd7e23f0248341bb7a441e31b29",
    "source": "engine/clean/yield_clean.py"
   },
   "difm.py": {
    "changes": [
-    "package name: 14 import line(s) 'engine' -> 'oced_clean._engine'"
+    "package name: 16 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "3de0ba1740f97c7b28b7ea8dd5fd6add39aad05c33685fbb72035bb97a240c6f",
-   "sha256_source": "9d19b6c6066a12e74c92460e2bffb3032dd3f328d6302ba13a9ab5ea37b7d21f",
+   "sha256": "4e8052877f2f16a9e43ecd8ffd3c58c161ee1f3e11584e24ca718b6086b56621",
+   "sha256_source": "553b69123f7cc50c047295a8a09a80dc21a099c10c1a2f9cc4bd448261b6dc05",
    "source": "engine/difm.py"
   },
   "formats/__init__.py": {
@@ -94,14 +102,16 @@
    "changes": [
     "package name: 1 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "9739d4997269107d750f1d06886fc9e877f5faac6aac9a5d6d89a1dc41171b70",
-   "sha256_source": "f1097e86d19a062b88151a365cb18945c4d2c26d0de8c458a5fd5026269cd81f",
+   "sha256": "ccdade1eb8f53ece4771a35992c3dbcaab7d8d85e1af0a59ffd24c9df74f76bc",
+   "sha256_source": "a54daee67a91c54415ad213b884dce8a6561595b9d6951c9528d75a20f1afad9",
    "source": "engine/formats/cnh_cn1.py"
   },
   "formats/common.py": {
-   "changes": [],
-   "sha256": "c6dd4b8e7f59b37414c9f5cef24e1f22507279e0a6e01d976055644f1fc2f073",
-   "sha256_source": "c6dd4b8e7f59b37414c9f5cef24e1f22507279e0a6e01d976055644f1fc2f073",
+   "changes": [
+    "package name: 1 import line(s) 'engine' -> 'oced_clean._engine'"
+   ],
+   "sha256": "a727e492738c19a489eba3017c885279df18270a0056f4694cfdea2de90f85c6",
+   "sha256_source": "d71466808ca1613174262e2269ecc1141efa048bf9277fb20113a6568f6c0788",
    "source": "engine/formats/common.py"
   },
   "formats/detect.py": {
@@ -109,44 +119,44 @@
     "module name built as a string for importlib: the engine's package name inside this package",
     "package name: 5 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "98dc397cc7f92b7e17f0a98cdb9a8e49ba4dff62aba632fef361ded6d71dccf7",
-   "sha256_source": "a34fce60de124020e1439de640405692c5463cb67193f86110fb4790730b84ad",
+   "sha256": "2d7d76062313e1ca4ba0856bb108584c5ba8992aebee73382d6d517ac09d8375",
+   "sha256_source": "69c79fa4140a9eb5c93a6b9342e4e1ac01dc11ab05fc8b604c40631627191f34",
    "source": "engine/formats/detect.py"
   },
   "formats/isoxml.py": {
    "changes": [],
-   "sha256": "6e4cd2f1a7ee115f8347c9583b28f4022fa18edf51066c29da64f29d23fc061a",
-   "sha256_source": "6e4cd2f1a7ee115f8347c9583b28f4022fa18edf51066c29da64f29d23fc061a",
+   "sha256": "d0e644da8cf02bef6913b3ae11ce625089b92e05bacf43c8c60dd0b788d470d7",
+   "sha256_source": "d0e644da8cf02bef6913b3ae11ce625089b92e05bacf43c8c60dd0b788d470d7",
    "source": "engine/formats/isoxml.py"
   },
   "formats/jd_gs3_rcd.py": {
    "changes": [
     "package name: 1 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "e77ff4f26312b3e568796ed5cd7aa91bcf7171786ffb0d0c5e5ea83e5a0d803d",
-   "sha256_source": "ec4f38456b03d1a67d68eae20f674cd1032cd937e4e7bb7279fbde370eda3b2c",
+   "sha256": "e6bd3466a232ff19ec7c6f040e98f30af8e78c5b75bece30f96a8ccfb373a18d",
+   "sha256_source": "ba35815c7ee8a3184e448110f5d67dda72dadd0738e12a5d77a5f796c8360256",
    "source": "engine/formats/jd_gs3_rcd.py"
   },
   "formats/jd_jdl.py": {
    "changes": [],
-   "sha256": "fbf19b9afc1a78345bcd083a10dbe957ad903670b0224eabbb38a8f71f6f5fd0",
-   "sha256_source": "fbf19b9afc1a78345bcd083a10dbe957ad903670b0224eabbb38a8f71f6f5fd0",
+   "sha256": "aa283c4cf3659439d1dded2284d457908d82fdd3e4f2b1333cfc7744ed5cd857",
+   "sha256_source": "aa283c4cf3659439d1dded2284d457908d82fdd3e4f2b1333cfc7744ed5cd857",
    "source": "engine/formats/jd_jdl.py"
   },
   "formats/kml_points.py": {
    "changes": [
     "package name: 1 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "678995ddd1294591c3914af9329f8ae96ef859036f9a2111b83b1cb48bf1791d",
-   "sha256_source": "55ea1a54135c9b4cc14f237d62d336976bcdee8daeb45e391586d972d09cbf14",
+   "sha256": "949ccf825b694802ef2a62422c7e2682eee31b74cbe9a45fb690d413f7e37d95",
+   "sha256_source": "fca765e6f8d455519e2a1ae36a2a703f1d2f56f0ca34009166d5035f4c200728",
    "source": "engine/formats/kml_points.py"
   },
   "formats/ops_sections.py": {
    "changes": [
     "package name: 3 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "a40a3f280098222b3a28998087c82523d59047b68a78ba91dd89eb28e44eed37",
-   "sha256_source": "28108b3abc1ab477e79bcfaf76b7ea94977477b94168d1a1ad6c76b65f021729",
+   "sha256": "de1c77cb32fbc929473a1aa4b7d8292c461ce9e7c94567c127adb017e7fbf5a0",
+   "sha256_source": "b08679bf2f7fd8ca260e9bd053f4a1c059489d3a4a80f42eef873c92f0a2dde2",
    "source": "engine/formats/ops_sections.py"
   },
   "report/__init__.py": {
@@ -173,30 +183,48 @@
    "sha256_source": null,
    "source": null
   },
+  "report/limits_shown.py": {
+   "changes": [
+    "package name: 1 import line(s) 'engine' -> 'oced_clean._engine'"
+   ],
+   "sha256": "7df26df0e9a5488b662557256cb16bff438a8d80611ceab0e85408a38a3c0c89",
+   "sha256_source": "daf77be2698589a555f68566b8b9d13edc8a7a92e8b3f56dd1ee806c09a76d9c",
+   "source": "engine/report/limits_shown.py"
+  },
   "run.py": {
    "changes": [
-    "package name: 10 import line(s) 'engine' -> 'oced_clean._engine'"
+    "package name: 19 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "2cdf72ad980a2ae6e541da1f43651d647643b98fab69017b29674fec92816da0",
-   "sha256_source": "02f09e7a5bdf274f13f4ac3274e68fb8b1653831e5afc8c21d7f72ff1991cd7c",
+   "sha256": "d6f6b018ae4ccb2dda743be2f20e50e3740981a746f96f8079447ffd9adb28f1",
+   "sha256_source": "00102bcb969f85f3cf877153b3579a9029559831aeddd2aa662e16375be4bb06",
    "source": "engine/run.py"
   },
   "sms_import.py": {
    "changes": [
-    "package name: 5 import line(s) 'engine' -> 'oced_clean._engine'"
+    "package name: 7 import line(s) 'engine' -> 'oced_clean._engine'"
    ],
-   "sha256": "3bf4c5d96f9c00f93a391821e113d6c2cf055f692f9bcb64985a8d647153dc92",
-   "sha256_source": "4bfd6605b81d28198083d246975b65a55c2896e5e8883c1c04a7c27dc45b5fc3",
+   "sha256": "7d4587261baa3b6960e7f0e6edbb0b1e450c56f16d97f7db8a61dddf2a20c3b8",
+   "sha256_source": "eef6dcf6f5f8a82202d79e5e61abac01be78d0077e06377473f7c9916ad0039f",
    "source": "engine/sms_import.py"
   }
  },
- "not_copied": [
-  "engine/report/* (PDF report)",
-  "engine/works.py (the app's saved works)",
-  "engine/clean/references.py (literature citations of the report; optional in OCED)",
-  "engine/formats/*_write.py, native_write.py, isoxml_write.py (monitor-format writers)"
+ "imported_only_inside_functions_not_copied": [
+  "clean.small_area",
+  "zones"
  ],
- "oced_version": "0.3.0",
+ "not_copied": [
+  "engine/report/* except limits_shown.py (PDF report)",
+  "engine/formats/*_write.py, native_write.py, isoxml_write.py (monitor-format writers)",
+  "engine/replay_player.html (the replay's page)",
+  "engine/clean/references.py (literature citations of the report; optional in OCED: imported in a try)",
+  "engine/clean/small_area.py (the small-area cut after the cleaning (app step 5, --small-area))",
+  "engine/clean/small_area_figures.py (the figures of the small-area cut)",
+  "engine/zones.py (management zone maps (app step 1 and the replay))",
+  "engine/replay.py (the harvest replay of the app)",
+  "engine/replay_motion.py (the machines' logged motion of the replay)",
+  "engine/works.py (the app's saved works)"
+ ],
+ "oced_version": "0.4.5",
  "package": "oced_clean._engine",
  "patches": [
   {
@@ -217,6 +245,6 @@
   }
  ],
  "source_repository": "https://github.com/GilbertoSiebertFilho/OCED.git",
- "synced_at": "2026-11-12T07:29:18Z",
+ "synced_at": "2026-12-03T13:20:19Z",
  "what": "The cleaning engine of OCED (Olds College Extract Data), copied by tools/sync_engine.py. Do not edit the files in this folder: change OCED and sync again."
 }

@@ -93,11 +93,60 @@ def test_align_moisture_is_zero_when_its_record_fell_into_a_pause():
     # moisture would be logged at 40 s: the first record after it is 7 s later (5.5 s or more): 0 %, as SMS has it
     assert a["wet_kg"][21] == 4.0 and a["moisture_pct"][21] == pytest.approx(m[39])
     assert a["wet_kg"][22] == 4.0 and a["moisture_pct"][22] == 0.0
-    # a pause of 1 s more than the interval is still inside the 5.5 s: the record after it gives the moisture
+    # one second missing from the log (records 40.. are 2 s after record 39): position 22 would need the moisture
+    # logged at 40 s, there is no record less than 1 s from it: 0 %; position 23 takes record 40, logged at 41 s
     t2 = np.r_[np.arange(40) * 1000, 40_000 + np.arange(40) * 1000]
-    t2[40:] += 1000                                        # records 40.. are 2 s after record 39
+    t2[40:] += 1000
     b = G.sms_align(t2, x, m, np.ones(80, bool), pending="drop")
-    assert b["moisture_pct"][22] == pytest.approx(m[40])    # record 36 + 5 s
+    assert b["moisture_pct"][21] == pytest.approx(m[39])
+    assert b["moisture_pct"][22] == 0.0 and b["moisture_pct"][23] == pytest.approx(m[40])
+
+
+def test_align_reading_without_grain_record_takes_the_moisture_18_s_later_across_a_pause():
+    """The last readings of a run take no grain record (it would be logged in the pause) but keep the moisture logged
+    18 s after them, from the records after the pause; each record goes to one reading, the earlier reading first."""
+    t = np.r_[np.arange(40) * 1000, 56_990 + np.arange(40) * 1000]      # records 40.. from 56.99 s
+    x = np.full(80, 4.0)
+    m = 10.0 + np.arange(80) / 100.0
+    a = G.sms_align(t, x, m, np.ones(80, bool), pending="drop")
+    assert np.all(a["wet_kg"][26:40] == 0)                  # no grain record across the pause
+    assert np.all(a["moisture_pct"][26:38] == 0)             # nothing logged less than 1 s from 44 ... 55 s
+    # position 38 (moisture due at 56 s) takes record 40 (56.99 s); position 39 (due at 57 s) would be nearest to
+    # record 40 too, which is taken: it takes record 41 (57.99 s)
+    assert a["moisture_pct"][38] == pytest.approx(m[40]) and a["moisture_pct"][39] == pytest.approx(m[41])
+    assert a["n_no_record"] == 14 + 14 and a["n_no_moisture"] == 4 + 4
+
+
+def test_align_record_without_values_where_the_log_stops_leaves_the_reading_at_0():
+    """The record a GreenStar 3 logs when it stops logging (no mass, no moisture) is the nearest record to the time
+    the moisture of position 22 is due (40 s): 0 %, and the record after the gap goes to position 23."""
+    t = np.r_[np.arange(40) * 1000, 39_200, 40_990 + np.arange(40) * 1000]
+    x = np.r_[np.full(40, 4.0), np.nan, np.full(40, 4.0)]
+    m = np.r_[10.0 + np.arange(40) / 100.0, np.nan, 11.0 + np.arange(40) / 100.0]
+    h = np.r_[np.ones(40, bool), False, np.ones(40, bool)]
+    a = G.sms_align(t, x, m, h, pending="drop")
+    assert a["moisture_pct"][21] == pytest.approx(m[39])
+    assert a["moisture_pct"][22] == 0.0 and a["moisture_pct"][23] == pytest.approx(m[41])
+    # without that record, position 22 takes the record 0.99 s after 40 s and position 23 the next one
+    keep = np.r_[np.arange(40), np.arange(41, 81)]
+    b = G.sms_align(t[keep], x[keep], m[keep], h[keep], pending="drop")
+    assert b["moisture_pct"][22] == pytest.approx(m[41]) and b["moisture_pct"][23] == pytest.approx(m[42])
+
+
+def test_align_grain_record_15_s_later_takes_the_moisture_18_s_after_the_reading():
+    """After a stop of the log (the record without values at 29.2 s) the records come 0.99 s late, and position 16
+    takes a grain record 14.99 s after it: its moisture is the one logged 18 s after the reading (33.99 s), not the
+    one logged 4 s after that grain record (34.99 s)."""
+    t = np.r_[np.arange(30) * 1000, 29_200, 30_990 + np.arange(30) * 1000]
+    x = np.r_[np.full(30, 4.0), np.nan, np.full(30, 4.0)]
+    m = np.r_[10.0 + np.arange(30) / 100.0, np.nan, 11.0 + np.arange(30) / 100.0]
+    h = np.r_[np.ones(30, bool), False, np.ones(30, bool)]
+    a = G.sms_align(t, x, m, h, pending="drop")
+    assert a["moisture_pct"][11] == pytest.approx(m[29])
+    assert a["moisture_pct"][12] == 0.0                      # due at 30 s: the stop record is the nearest
+    assert a["moisture_pct"][13] == pytest.approx(m[31])     # due at 31 s: the record logged 30.99 s
+    assert a["moisture_pct"][16] == pytest.approx(m[34])     # due at 34 s: the record logged 33.99 s
+    assert a["moisture_pct"][17] == pytest.approx(m[35])
 
 
 # ------------------------------------------------------------------------------------------------- a synthetic card
@@ -109,10 +158,11 @@ def _column(name, typ, enum=None, res=1.0, init=0.0):
     return b + struct.pack("<H", 24) + struct.pack("<ddd", res, 0.0, init)
 
 
-def make_card(folder: str, n: int = 110) -> dict:
+def make_card(folder: str, n: int = 110, pause: tuple | None = None) -> dict:
     """A GreenStar 3 card with one log block of n one-second records, written in the layout the decoder reads: a
     6 m header in two sections heading east at 2 m/s, 5 kg of grain in every record, the moisture rising by 0.01
-    point per record, the header up for records 60-64 and the right-hand section off for records 80-84."""
+    point per record, the header up for records 60-64 and the right-hand section off for records 80-84.
+    pause = (k, s): the log pauses for s seconds before record k (logged s + 1 s after record k - 1)."""
     doc = os.path.join(folder, "RCD", "EIC", "Documentation", "AA")
     os.makedirs(doc, exist_ok=True)
     name = "6a570000-0000-1000-aaaa-000000000001"
@@ -130,7 +180,8 @@ def make_card(folder: str, n: int = 110) -> dict:
         header = 1 if 60 <= i <= 64 else 0
         sec2 = 1 if 80 <= i <= 84 or header else 0
         dense = struct.pack("<hhhhhiihhhi", 1 if i else 0, 500 if i == 0 else 0, header, header, sec2,
-                            0, dlon if i else 0, 9000 if i == 0 else 0, 200 if i == 0 else 0, 0, 1000 if i else 0)
+                            0, dlon if i else 0, 9000 if i == 0 else 0, 200 if i == 0 else 0, 0,
+                            0 if i == 0 else 1000 + (int(round(pause[1] * 1000)) if pause and i == pause[0] else 0))
         blk += struct.pack("<HB", 2, 0) + bytes(3 * nb) + dense
     blk += struct.pack("<H", 4)
     with open(os.path.join(doc, name + ".fdd"), "wb") as fh:
@@ -207,6 +258,22 @@ def test_decode_synthetic_card_as_sms(card):
     assert mp["dry_moisture_pct"] == 13.0 and mp["max_yield"] == G.MONITOR_MAX_YIELD == 10_000.0
     assert np.allclose(df.Yld_Mass_W / df.Yld_Vol_We, 27.22 * C.LB_PER_KG)
     assert not C.check_standard(df)
+
+
+def test_decode_card_with_a_pause_counts_the_readings_left_at_0_moisture(tmp_path):
+    """A card whose log pauses for 30 s before record 40: the alignment's n_zero_moisture is the number of decoded
+    readings with 0 % moisture (the last 18 before the pause and the last 18 of the log: nothing is logged 18 s after
+    them), n_no_record the readings with no grain record (the last 14 of each), and the decode report holds the two
+    warnings with those counts."""
+    c = make_card(str(tmp_path), pause=(40, 30.0))
+    df, rep = G.decode(c["root"], None, log=lambda m: None)
+    A = rep["alignment"]
+    n0 = int((df.Moisture__ == 0).sum())
+    assert A["n_zero_moisture"] == n0 == 18 + 18 and A["n_no_record"] == 14 + 14 and A["n_no_moisture"] == 4 + 4
+    w = rep["warnings"]
+    assert sum(x.startswith(f"{A['n_no_record']} readings have no grain record 14 s later (the log paused): they are "
+                            "kept with no grain of their own") for x in w) == 1
+    assert sum(x.startswith(f"{n0} readings are left at 0 % moisture") for x in w) == 1
 
 
 def test_decode_synthetic_card_fixed_shift_is_still_there(card):

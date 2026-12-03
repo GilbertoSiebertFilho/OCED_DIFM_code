@@ -83,14 +83,26 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--max-yield", type=float, default=None, metavar="BU", help="import as SMS: maximum yield volume, bu/ac")
     c.add_argument("--expand-dry-moisture", action="store_true", help="import as SMS: Expand Dry Moisture on (off by "
                    "default, as in SMS)")
+    c.add_argument("--manual-swath", type=float, default=None, metavar="FT", help="import as SMS: Use Manual Swath at "
+                   "this width, ft (the logged width replaced, the per-area yields scaled by logged / manual)")
+    c.add_argument("--manual-moisture", type=float, default=None, metavar="PCT", help="import as SMS: Use Manual "
+                   "Moisture, %% (every reading at this moisture, 2 decimals; the dry yield computed again)")
+    c.add_argument("--start-delay", type=float, default=None, metavar="S", help="import as SMS: Start Delay, s (the "
+                   "first seconds of every pass left out; default 0)")
+    c.add_argument("--stop-delay", type=float, default=None, metavar="S", help="import as SMS: Stop Delay, s (the last "
+                   "seconds of every pass left out; default 0)")
+    c.add_argument("--flow-shift", type=float, default=None, metavar="S", help="import as SMS: Flow Shift, s (the "
+                   "grain of a reading moved to the position logged that many seconds earlier (+) or later (-); "
+                   "default 0)")
     c.add_argument("--group-by", choices=list(api.GROUP_MODES), default=None, help="where the mean and SD are "
                    "computed: auto (default) = one group per combine; task = one group per task; machine; field")
     c.add_argument("--grower-weight", type=float, default=None, metavar="VALUE", help="after the cleaning: the weight "
                    "the grower got for the field (scale ticket), in --weight-unit; the map is leveled to it")
     c.add_argument("--weight-unit", choices=list(api.WEIGHT_UNITS), default="lb", help="unit of --grower-weight "
                    "(default lb; t = metric tonne; bu/ac = the grower's yield per acre)")
-    c.add_argument("--weight-basis", choices=list(api.WEIGHT_BASES), default="wet", help="wet (default): the scale "
-                   "weighed the grain as harvested; dry: the weight is already at the dry moisture")
+    c.add_argument("--weight-basis", choices=list(api.WEIGHT_BASES), default=None, help="dry: the weight is already "
+                   "at the dry moisture; wet: the scale weighed the grain as harvested (default: wet with "
+                   "--weight-moisture, else dry, as OCED)")
     c.add_argument("--weight-moisture", type=float, default=None, metavar="PCT", help="moisture of the weighed grain, "
                    "when the ticket gives it (wet basis only)")
     c.add_argument("--weight-area-ac", type=float, default=None, metavar="AC", help="with --weight-unit bu/ac: the "
@@ -134,7 +146,9 @@ def _run_clean(a) -> int:
         a.inputs, None if a.no_boundary else a.boundary, a.out, boundary_feature=_feature(a.boundary_feature),
         candidate=a.candidate, units=_units(a.units), field=a.field, year=a.year, allow_mixed=a.allow_mixed,
         product=a.product, weight_to_volume=a.weight_to_volume, dry_moisture=a.dry_moisture, min_yield=a.min_yield,
-        max_yield=a.max_yield, expand_dry_moisture=a.expand_dry_moisture, group_by=a.group_by,
+        max_yield=a.max_yield, expand_dry_moisture=a.expand_dry_moisture, manual_swath=a.manual_swath,
+        manual_moisture=a.manual_moisture, start_delay=a.start_delay, stop_delay=a.stop_delay,
+        flow_shift=a.flow_shift, group_by=a.group_by,
         grower_weight=a.grower_weight, weight_unit=a.weight_unit, weight_basis=a.weight_basis,
         weight_moisture=a.weight_moisture, weight_area_ac=a.weight_area_ac,
         combine_factor=a.combine_factor or False, reference_combine=a.reference_combine, difm_yield=a.difm_yield,

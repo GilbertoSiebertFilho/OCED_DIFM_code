@@ -12,7 +12,9 @@ import pytest
 
 import oced_clean
 from oced_clean._engine import run as oced_cli
+from tests import helpers
 from tests.conftest import quiet
+from tests.oced_synthetic import synthetic_cn1
 
 SHAPE_PARTS = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 
@@ -72,6 +74,55 @@ def test_grower_weight(field, tmp_path, capsys):
                    "14.5"],
         grower_weight=110000.0, weight_unit="lb", weight_basis="wet", weight_moisture=14.5, difm_yield="monitor")
     assert r.yield_column == "Yld_Level"
+
+
+def test_grower_weight_without_its_basis(field, tmp_path, capsys):
+    """No basis given: OCED's default (0.4.0 and later), dry without the ticket's moisture, wet with it."""
+    r = _same_as_oceds_command_line(
+        [field["shp"]], field["boundary"], tmp_path, cli_extra=["--scale-ticket", "110000", "--ticket-unit", "lb"],
+        grower_weight=110000.0, weight_unit="lb", difm_yield="monitor")
+    assert r.summary["adjustment"]["grower_weight"]["basis"] == "dry"
+    r = _same_as_oceds_command_line(
+        [field["shp"]], field["boundary"], tmp_path / "wet",
+        cli_extra=["--scale-ticket", "110000", "--ticket-unit", "lb", "--ticket-moisture", "14.5"],
+        grower_weight=110000.0, weight_unit="lb", weight_moisture=14.5, difm_yield="monitor")
+    assert r.summary["adjustment"]["grower_weight"]["basis"] == "wet"
+
+
+def test_manual_import_values(field, tmp_path, capsys):
+    """SMS's Processing Settings typed by hand: manual swath and moisture, start / stop delay, flow shift."""
+    r = _same_as_oceds_command_line(
+        [field["shp"]], field["boundary"], tmp_path,
+        cli_extra=["--manual-swath", "35", "--manual-moisture", "14.255", "--start-delay", "2", "--stop-delay", "1",
+                   "--flow-shift", "3"],
+        manual_swath=35.0, manual_moisture=14.255, start_delay=2.0, stop_delay=1.0, flow_shift=3.0)
+    M = r.summary["import"]["manual"]
+    assert M["use_manual_swath"] is True and M["manual_swath_ft"] == 35.0
+    assert M["use_manual_moisture"] is True and M["manual_moisture_pct"] == 14.26       # 2 decimals, half up
+    assert (M["start_delay_s"], M["stop_delay_s"], M["flow_shift_s"]) == (2.0, 1.0, 3.0)
+
+
+def test_manual_import_values_on_a_raw_card(jdl_card, tmp_path, capsys):
+    _same_as_oceds_command_line([jdl_card["root"]], jdl_card["boundary"], tmp_path,
+                                cli_extra=["--manual-swath", "30", "--start-delay", "1", "--flow-shift", "-2"],
+                                manual_swath=30.0, start_delay=1.0, flow_shift=-2.0)
+
+
+def test_unit_with_a_few_readings_inside_is_left_out_and_said(tmp_path, capsys):
+    """A Case IH card whose second task has under 20 % of its readings inside the boundary + 50 m: OCED leaves it out
+    of the run and says so (0.4.x); the package does the same and the warning reaches the summary."""
+    C = synthetic_cn1.make_card(str(tmp_path / "upload"))
+    # the first task's passes (y 200 to 209 m) inside; a narrow strip north whose 50 m buffer reaches the west end
+    # of the second task's first pass (y 400 m)
+    bnd = helpers.write_polygon(str(tmp_path / "boundary.geojson"), synthetic_cn1.LON0, synthetic_cn1.LAT0,
+                                [(-10, 190), (310, 190), (310, 220), (15, 220), (15, 355), (-10, 355)])
+    r = _same_as_oceds_command_line([C["root"]], bnd, tmp_path / "runs")
+    units = r.summary["input"]["units"]
+    assert len(units) == 1 and "SYNTSK01" in units[0]["id"], units
+    left = [w for w in r.summary["warnings"] if "left out" in w and "SYNTSK02" in w]
+    assert len(left) == 1 and "of its readings" in left[0], r.summary["warnings"]
+    share = float(left[0].split("left out: ")[1].split(" %")[0])
+    assert 0.0 < share < 20.0, left[0]
 
 
 def test_grower_yield_per_acre(field, tmp_path, capsys):

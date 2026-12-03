@@ -5,6 +5,7 @@ edited it here), the manifest names the OCED commit and version, and no copied m
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import os
@@ -24,7 +25,22 @@ def _sync_tool():
 
 
 def test_copied_files_match_the_manifest(capsys):
-    assert _sync_tool().check() == 0, capsys.readouterr().out
+    """The engine this test imports (a checkout's or an installed one) holds exactly the files of its manifest, with
+    their hashes; in a checkout of the repository the sync's own check (engine and test support) runs too."""
+    with open(os.path.join(ENGINE, "ENGINE_SOURCE.json"), encoding="utf-8") as f:
+        files = json.load(f)["files"]
+    bad = []
+    for rel, info in files.items():
+        p = os.path.join(ENGINE, *rel.split("/"))
+        if not os.path.isfile(p):
+            bad.append(f"missing {rel}")
+            continue
+        with open(p, "rb") as fh:
+            if hashlib.sha256(fh.read()).hexdigest() != info["sha256"]:
+                bad.append(f"changed since the sync: {rel}")
+    assert not bad, bad
+    if os.path.isdir(os.path.join(ROOT, "src", "oced_clean", "_engine")):          # a checkout of the repository
+        assert _sync_tool().check() == 0, capsys.readouterr().out
 
 
 def test_manifest_names_the_oced_commit():

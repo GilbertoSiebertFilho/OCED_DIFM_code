@@ -38,6 +38,7 @@ from . import _lean
 from . import summary as _summary
 from ._engine import difm as _difm
 from ._engine import run as _run
+from ._engine import sms_import as _si
 from ._engine.formats import detect as _detect
 
 _lean.install()
@@ -194,15 +195,18 @@ def _adjustments(grower_weight, weight_unit, weight_basis, weight_moisture, weig
     else:
         if weight_unit not in WEIGHT_UNITS:
             raise CleaningError(f"weight_unit must be one of {', '.join(WEIGHT_UNITS)}, not {weight_unit!r}")
-        if weight_basis not in WEIGHT_BASES:
-            raise CleaningError(f"weight_basis must be one of {', '.join(WEIGHT_BASES)}, not {weight_basis!r}")
+        if weight_basis is not None and weight_basis not in WEIGHT_BASES:
+            raise CleaningError(f"weight_basis must be one of {', '.join(WEIGHT_BASES)} (or None), not "
+                                f"{weight_basis!r}")
         if weight_moisture is not None and weight_basis == "dry":
             raise CleaningError("weight_moisture only goes with weight_basis='wet': a dry-basis weight is already at "
                                 "the dry moisture")
         if weight_area_ac is not None and weight_unit != "bu/ac":
             raise CleaningError("weight_area_ac only goes with weight_unit='bu/ac' (the acres the grower's yield is "
                                 "over)")
-        ticket = {"value": _number(grower_weight, "grower_weight"), "unit": weight_unit, "basis": weight_basis,
+        # the basis OCED's command line gives a weight without one (0.4.0): wet with its moisture, else dry
+        basis = weight_basis or _run.yield_clean.ticket_basis_default(weight_moisture)
+        ticket = {"value": _number(grower_weight, "grower_weight"), "unit": weight_unit, "basis": basis,
                   "moisture_pct": (None if weight_moisture is None else _number(weight_moisture, "weight_moisture",
                                                                                high=100.0)),
                   "note": None,
@@ -271,7 +275,9 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
                 allow_mixed: bool = False, product: str | None = None, weight_to_volume: float | None = None,
                 dry_moisture: float | None = None, min_yield: float | None = None, max_yield: float | None = None,
                 expand_dry_moisture: bool = False, group_by: str | None = None,
-                grower_weight: float | None = None, weight_unit: str = "lb", weight_basis: str = "wet",
+                manual_swath: float | None = None, manual_moisture: float | None = None,
+                start_delay: float | None = None, stop_delay: float | None = None, flow_shift: float | None = None,
+                grower_weight: float | None = None, weight_unit: str = "lb", weight_basis: str | None = None,
                 weight_moisture: float | None = None, weight_area_ac: float | None = None,
                 combine_factor: bool | str = False, reference_combine: str | None = None,
                 difm_yield: str | None = None, tag: str | None = None, cleanup: bool = False,
@@ -305,6 +311,13 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
     weight_to_volume  lb/bu.          dry_moisture  %.
     min_yield, max_yield  bu/ac; readings outside are left out at the import (0 = no minimum).
     expand_dry_moisture   True raises grain drier than the dry moisture to it (SMS's default, and this one, is off).
+    manual_swath      ft: SMS's Use Manual Swath at this width (the logged width replaced, the per-area yields scaled by
+                      logged / manual, the grain mass kept). None = the logged width.
+    manual_moisture   %: SMS's Use Manual Moisture (every reading at this moisture, used with 2 decimals; the dry
+                      yield computed again from it). None = the logged moisture.
+    start_delay, stop_delay  s: the first / last seconds of every pass left out (SMS's Start / Stop Delay; default 0).
+    flow_shift        s: the grain of a reading moved to the position logged that many seconds earlier (+) or later
+                      (-), within each run of continuous logging (SMS's Flow Shift; default 0).
 
     group_by    where the mean and SD of the moisture, speed and yield steps are computed: None or "auto" = one group
                 per combine over all its tasks and days (one group for the field when one combine cut it); "task" =
@@ -316,8 +329,8 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
     grower_weight     the weight the grower got for the field (the scale ticket), in weight_unit: the map is leveled
                       to it (level factor = the weight / the monitor's total; column Yld_Level).
     weight_unit       lb (default), kg, t (metric tonne), bu, or bu/ac (the grower's yield per acre).
-    weight_basis      "wet" (default: the scale weighed the grain as harvested) or "dry" (the weight is already at
-                      the dry moisture).
+    weight_basis      "dry" (the weight is already at the dry moisture) or "wet" (the scale weighed the grain as
+                      harvested). None (default) = OCED's default: wet when weight_moisture is given, else dry.
     weight_moisture   %, the moisture of the weighed grain when the ticket gives it (wet basis only).
     weight_area_ac    with bu/ac: the acres the grower's yield is over (default: the boundary's area).
     combine_factor    several combines: True (or "auto") computes OCED's combine factor where the combines met on
@@ -343,6 +356,31 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
         raise CleaningError(f"group_by must be one of {', '.join(GROUP_MODES)} (or None), not {group_by!r}")
     ticket, machines = _adjustments(grower_weight, weight_unit, weight_basis, weight_moisture, weight_area_ac,
                                     combine_factor, reference_combine, difm_yield)
+    # the import as SMS: the values given (checked here, before anything is read or written)
+    imp_set = {"on": True}
+    for key, value in (("product", product), ("test_weight_lb_bu", weight_to_volume),
+                       ("dry_moisture_pct", dry_moisture), ("min_yield", min_yield), ("max_yield", max_yield)):
+        if value is not None:
+            imp_set[key] = value
+    if expand_dry_moisture:
+        imp_set["expand_dry_moisture"] = True
+    # the manual values of the import: the same keys OCED's command line and the app's step 1 set
+    if manual_swath is not None:
+        imp_set.update(use_manual_swath=True, manual_swath_ft=manual_swath)
+    if manual_moisture is not None:
+        imp_set.update(use_manual_moisture=True, manual_moisture_pct=manual_moisture)
+    for key, value in (("start_delay_s", start_delay), ("stop_delay_s", stop_delay), ("flow_shift_s", flow_shift)):
+        if value is not None:
+            imp_set[key] = value
+    try:
+        _si.settings(imp_set)                            # a value out of range or an unknown product stops here
+    except ValueError as e:
+        raise CleaningError(str(e)) from None
+    if manual_moisture is not None:
+        used = _si.round_manual_moisture(manual_moisture)
+        if used != float(manual_moisture):
+            emit(f"note: manual_moisture {manual_moisture:g} % is used as {used:.2f} % (2 decimals, as the app's box)")
+
     work = os.path.abspath(os.fspath(out_dir))
     for sub in ("input", "decoded", "output"):
         os.makedirs(os.path.join(work, sub), exist_ok=True)
@@ -357,15 +395,7 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
         raise CleaningError(f"{cand.get('label')}: not a harvest file ({cand.get('op') or 'another operation'}); this "
                             "package cleans yield data only")
 
-    imp_set = {"on": True}
-    for key, value in (("product", product), ("test_weight_lb_bu", weight_to_volume),
-                       ("dry_moisture_pct", dry_moisture), ("min_yield", min_yield), ("max_yield", max_yield)):
-        if value is not None:
-            imp_set[key] = value
-    if expand_dry_moisture:
-        imp_set["expand_dry_moisture"] = True
-
-    dec, sel, unit_note, shares = None, [], "", {}
+    dec, sel, unit_note, shares, data_crop, aoi_left_out = None, [], "", {}, None, []
     if cand["kind"] == "raw":
         everything = isinstance(units, str) and units.strip().lower() == "all"
         ids = None
@@ -377,10 +407,18 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
         if plan is not None and ids is None and not everything and not field:
             # the boundary chooses the units: 20 % or more of the readings inside the boundary + 50 m
             emit(f"measuring the share of every latest-season unit inside the boundary + {_run.AOI_BUFFER_M:g} m ...")
-            shares = _run.units_inside_aoi(cand, all_units, _run.plan_union_wgs84(plan), opts, work, log=emit)
+            n_in_aoi = {}
+            shares = _run.units_inside_aoi(cand, all_units, _run.plan_union_wgs84(plan), opts, work, log=emit,
+                                           counts=n_in_aoi)
             pool = [u for u in all_units if (shares.get(u.id) or 0.0) >= _run.AOI_PRESELECT_SHARE]
             if year:
                 pool = [u for u in pool if u.year == year]
+            # a unit with some of its readings inside but under the share is left out: said, never silently
+            aoi_left_out = [_run.aoi_unit_left_out(u, shares[u.id], n_in_aoi.get(u.id)) for u in all_units
+                            if shares.get(u.id) is not None and 0.0 < shares[u.id] < _run.AOI_PRESELECT_SHARE
+                            and (not year or u.year == year)]
+            for w in aoi_left_out:
+                emit("WARNING: " + w)
             if not pool:
                 dist = _run.units_aoi_distance_m(cand, all_units, _run.plan_union_wgs84(plan), opts, work)
                 near = min(dist.values()) if dist else float("nan")
@@ -413,12 +451,15 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
         imp_crop = product or rep.get("crop_name") or imp_crop
     else:
         shp = cand["path"]
-        imp_crop = product or _run.export_crop_guess(shp)
+        # the crop of the export as OCED takes it: an Operations Center export's crop name (its metadata), else the
+        # file's Crop / Product column
+        data_crop = cand.get("crop") or _run.export_crop_guess(shp)
+        imp_crop = product or data_crop
         imp_mon, imp_fmt = cand.get("monitor_product"), _run.import_format(None, cand)
 
     tag_i = tag or (dec["tag"] if dec else os.path.splitext(os.path.basename(shp))[0])
     shp, _n_imported, imp_rec = _run.import_as_sms(shp, tag_i, os.path.join(work, "decoded"), imp_set, crop=imp_crop,
-                                                   log=emit, monitor=imp_mon, fmt=imp_fmt)
+                                                   log=emit, monitor=imp_mon, fmt=imp_fmt, data_crop=data_crop)
     if imp_rec:
         emit("import values from: " + imp_rec["sources_text"])
 
@@ -438,7 +479,8 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
     # as OCED: the import's weight, moisture and minimum, and the SMS clip of the boundary
     settings = _run.sms_clean_defaults(settings, imp_rec)
     out = _run.free_output_dir(work)
-    R = _run.clean(shp, out, settings, log=emit, source=dec["source"] if dec else None)
+    R = _run.clean(shp, out, settings, log=emit, source=dec["source"] if dec else None,
+                   inputs_left_out=list(cand.get("inputs_left_out") or []) + aoi_left_out)
 
     files = dict(R["files"])
     for key in ("report_pdf", "figures"):            # not made by this package (oced_clean/_lean.py)

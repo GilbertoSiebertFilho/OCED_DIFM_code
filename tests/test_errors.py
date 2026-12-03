@@ -93,8 +93,12 @@ def test_wrong_options(field, tmp_path):
     ({"grower_weight": 1000.0, "weight_moisture": 140.0}, "weight_moisture must be a number above 0 and below 100"),
     ({"grower_weight": 1000.0, "weight_area_ac": 80.0}, "only goes with weight_unit='bu/ac'"),
     ({"weight_moisture": 14.0}, "give grower_weight too"),
+    ({"manual_swath": 0.0}, "manual_swath_ft"),
+    ({"manual_moisture": 95.0}, "manual_moisture_pct"),
+    ({"start_delay": -1.0}, "start_delay_s"),
+    ({"flow_shift": 900.0}, "flow_shift_s"),
 ])
-def test_wrong_adjustment_options(options, says, field, tmp_path):
+def test_wrong_adjustment_and_import_options(options, says, field, tmp_path):
     """Refused before anything is read or written."""
     with pytest.raises(oced_clean.CleaningError, match=says):
         oced_clean.clean_yield([field["shp"]], field["boundary"], str(tmp_path / "run"), log=quiet, **options)

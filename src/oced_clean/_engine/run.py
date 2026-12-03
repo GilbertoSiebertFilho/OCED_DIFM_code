@@ -28,10 +28,11 @@ compat_settings() translates the dict to scale_ticket_bu for a cleaning engine t
 
 Import as SMS (engine/sms_import.py) is part of the route, as in the app: import_as_sms() writes the file as SMS
 would hold it after its import (Processing Settings of the product: weight to volume, dry moisture, min / max yield
-volume, expand dry moisture off) and returns the import record; sms_clean_defaults() then gives the cleaning the
+volume, expand dry moisture off; a point export as SMS's generic import holds it, every reading kept: min 0, no max)
+and returns the import record; sms_clean_defaults() then gives the cleaning the
 import's weight to volume, dry moisture and minimum (settings['sms_import'], so S0 takes the import's minimum) and,
-with a field of interest, the S1 clip of the SMS 3-sigma method (records outside the boundary by more than the 1 cm
-edge tolerance set aside, the clean file clipped). The command line does both by default (--no-sms-import to clean
+with a field of interest, the S1 clip of the SMS 3-sigma method (records outside the boundary by more than the S1
+edge tolerance, 0 by default, set aside, the clean file clipped). The command line does both by default (--no-sms-import to clean
 the file as it is); decoder_options_for_import() gives a raw dataset's decoder the product's weight and moisture, as
 the app's extract does. A point export that is not a harvest (planter, sprayer: detect.py marks it yield False) is
 cleaned by engine/clean/applied3s.py (--attributes), never by the yield cleaning.
@@ -91,7 +92,7 @@ import pandas as pd
 from oced_clean._engine.formats import common, detect
 from oced_clean._engine.clean import yield_clean
 
-__version__ = "0.3.0"           # the version of OCED (app/brand.py VERSION; written into the ISOXML sets OCED writes)
+__version__ = "0.4.5"           # the version of OCED (app/brand.py VERSION; written into the ISOXML sets OCED writes)
 APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHP_EXTS = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 WORKDIR_TAG_CHARS = 20          # characters of the tag in a work folder's name (path length: new_workdir)
@@ -473,7 +474,7 @@ def engine_knows_v2() -> bool:
 TICKET_UNITS = ("lb", "kg", "bu", "t", "bu/ac")   # bu/ac = the grower's yield per acre (x the field's acres)
 LB_PER_KG = 2.20462262185
 LB_PER_UNIT = {"lb": 1.0, "kg": LB_PER_KG, "t": 1000.0 * LB_PER_KG}       # bu needs the test weight
-TICKET_DEFAULT = {"value": None, "unit": "lb", "basis": "wet", "moisture_pct": None, "note": None, "area_ac": None,
+TICKET_DEFAULT = {"value": None, "unit": "lb", "basis": None, "moisture_pct": None, "note": None, "area_ac": None,
                   "test_weight_lb_bu": None, "use": "adjust"}
 # test_weight_lb_bu (inside the ticket) = the grower's own bushel weight; use = "adjust" (level the yields) or
 # "validate" (the weight only validates the monitor): engine/clean/yield_clean.py DEFAULT_SETTINGS['scale_ticket']
@@ -515,7 +516,9 @@ def ticket_settings(settings: dict | None) -> dict | None:
             raise ValueError(f"scale_ticket.area_ac must be a positive area in acres, not {out['area_ac']!r}")
         if out["unit"] != "bu/ac":
             out["area_ac"] = None                     # acres only matter for a yield per acre
-    out["basis"] = str(out.get("basis") or "wet").strip().lower()
+    # a weight given without its basis: dry (at the standard moisture), wet when its grain moisture is given (0.4.0;
+    # before, wet); the legacy scale_ticket_bu keeps its scale_ticket_basis default (wet), as the v1 engine
+    out["basis"] = str(out.get("basis") or yield_clean.ticket_basis_default(out.get("moisture_pct"))).strip().lower()
     if out["basis"] not in ("wet", "dry"):
         raise ValueError(f"scale_ticket.basis must be 'wet' or 'dry', not {out['basis']!r}")
     if out.get("moisture_pct") is not None:
@@ -616,12 +619,12 @@ def ticket_conversion(ticket: dict | None, test_weight: float | None = None, shp
             # the grower's bushels weigh tw_g: the same grain in the bushel of the monitor's total
             out["bu_grower"], out["lb"] = bu, bu * tw_g
             out["bu"] = out["lb"] / tw
-            out["text"] = ((head + " " if head else "") + f"of {tw_g:.2f} lb ({g_lab}) = {out['lb']:,.0f} lb = "
+            out["text"] = ((head + " " if head else "") + f"of {tw_g:.2f} lb ({g_lab}) = {out['lb']:,.2f} lb = "
                            f"{out['bu']:,.2f} bu at {tw:.2f} lb/bu ({src}: the bushel of the monitor's total)")
             return out
         out["bu"] = bu
         out["lb"] = bu * tw if tw else None
-        tail = (f"= {out['lb']:,.0f} lb at {tw:.2f} lb/bu ({src})" if tw else
+        tail = (f"= {out['lb']:,.2f} lb at {tw:.2f} lb/bu ({src})" if tw else
                 ("" if head else "(bushels as given: no conversion needed)"))
         out["text"] = (head + (" " if head and tail else "") + tail
                        + (f"; the bushels are compared as given ({g_lab} {tw_g:.2f} lb/bu is not applied to a weight "
@@ -631,11 +634,12 @@ def ticket_conversion(ticket: dict | None, test_weight: float | None = None, shp
     if not tw:
         out["error"] = ("no test weight to convert the weight to bushels (the file has no Yld_Mass_W / Yld_Vol_We and "
                         "no crop is set): give test_weight_lb_bu")
-        out["text"] = f"{v:,.0f} {u}" + (f" = {out['lb']:,.0f} lb" if u != "lb" else "") + "; " + out["error"]
+        out["text"] = (yield_clean.ticket_value_text(v, u) + (f" = {out['lb']:,.2f} lb" if u != "lb" else "") + "; "
+                       + out["error"])
         return out
     out["bu"] = out["lb"] / tw
     out["text"] = (f"= {out['bu']:,.2f} bu at {tw:.2f} lb/bu ({src})" if u == "lb" else
-                   f"= {out['lb']:,.0f} lb = {out['bu']:,.2f} bu at {tw:.2f} lb/bu ({src})")
+                   f"= {out['lb']:,.2f} lb = {out['bu']:,.2f} bu at {tw:.2f} lb/bu ({src})")
     if differ:
         # compared as a mass: the other bushel weight only says how many of those bushels the weight makes
         out["bu_grower"] = out["lb"] / tw_g
@@ -645,7 +649,7 @@ def ticket_conversion(ticket: dict | None, test_weight: float | None = None, shp
 
 
 def ticket_label(ticket: dict | None) -> str:
-    """'1,500,000 lb' / '9,000 bu' for the tree row and the summaries ('' without a ticket)."""
+    """'1,500,000.00 lb' / '9,000.00 bu' for the tree row and the summaries ('' without a ticket)."""
     t = ticket if (isinstance(ticket, dict) and ticket.get("value")) else None
     if not t:
         return ""
@@ -676,9 +680,9 @@ def level_factor_text(L: dict) -> str:
 
 
 def level_caption(R: dict) -> str:
-    """'monitor 10,500 bu vs scale 10,000 bu (-4.76 %)' from R['level'] ('' without a level). With a wet ticket plus
-    its moisture the scale figure is the ticket at the standard moisture, the one L and the closure use: 'monitor M bu
-    vs scale S bu (+x %; T bu at m % = S bu at Ms %)'."""
+    """'monitor 10,500.00 bu vs scale 10,000.00 bu (-4.76 %)' from R['level'] ('' without a level). With a wet ticket
+    plus its moisture the scale figure is the ticket at the standard moisture, the one L and the closure use: 'monitor
+    M bu vs scale S bu (+x %; T bu at m % = S bu at Ms %)'."""
     L = R.get("level") or {}
     if not L:
         return ""
@@ -692,14 +696,17 @@ def level_caption(R: dict) -> str:
     after = L.get("export_total_harmonised_bu")
     if (after is not None and not L.get("per_machine")
             and abs(float(after) - float(mon)) > 1e-9 * max(1.0, abs(float(mon)))):
-        s = (f"monitor {float(after):,.0f} bu with the combine factor ({float(mon):,.0f} bu before it) vs scale "
-             f"{float(tick):,.0f} bu ({100 * (float(tick) / float(after) - 1):+.2f} %")
+        s = (f"monitor {float(after):,.2f} bu with the combine factor ({float(mon):,.2f} bu before it) vs scale "
+             f"{float(tick):,.2f} bu ({100 * (float(tick) / float(after) - 1):+.2f} %")
     else:
-        s = (f"monitor {float(mon):,.0f} bu vs scale {float(tick):,.0f} bu "
+        s = (f"monitor {float(mon):,.2f} bu vs scale {float(tick):,.2f} bu "
              f"({100 * (float(tick) / float(mon) - 1):+.2f} %")
+    if (L.get("import_left_out") or {}).get("included_in_L") and L.get("import_left_out_in_total_bu"):
+        s += (f"; the monitor holds {float(L['import_left_out_in_total_bu']):,.2f} bu of readings the import left out "
+              "below its minimum")
     if L.get("ticket_bu_at_standard") is not None and L.get("ticket_bu") is not None:
         ms = (R.get("moisture") or {}).get("standard_pct")
-        s += (f"; {float(L['ticket_bu']):,.0f} bu at {float(L['ticket_moisture_pct']):g} % = {float(tick):,.0f} bu"
+        s += (f"; {float(L['ticket_bu']):,.2f} bu at {float(L['ticket_moisture_pct']):g} % = {float(tick):,.2f} bu"
               + (f" at {float(ms):g} %" if ms is not None else " at the standard moisture"))
     s += ")"
     if L.get("ticket_unit") and L.get("ticket_unit") != "bu" and L.get("ticket_value") is not None:
@@ -792,24 +799,105 @@ def compat_settings(settings: dict | None, shp: str | None = None) -> tuple[dict
 
 
 def clean(shp: str, out_dir: str, settings: dict | None = None, log=print, source: dict | None = None,
-          inputs_left_out=None) -> dict:
+          inputs_left_out=None, import_readings: str | None = None) -> dict:
     """The cleaning (engine/clean/yield_clean.run): returns its result dict; R['files']['difm_ready_zip'] is the
     clean file and R['yield_column_for_difm'] the column to map. R['advice'] lists the plain checks
     (yield_clean.advice; also in the JSON and PDF). source: decode()['source'] for a decoded raw dataset.
     inputs_left_out: the inputs left out when the data was opened (a candidate's 'inputs_left_out'; a decoded
     dataset's source carries them already): named in R['inputs_left_out'], the warnings, the JSON and the PDF.
+    import_readings: the path of the import's file of every reading when the settings' import record names it by its
+    file name only (the app's record), so the grain of the readings the import left out is counted on every route.
     The settings go through unchanged (compat_settings only translates them for an engine without the v2 keys and
     logs every translation as a warning, which is also appended to R['warnings'])."""
     S, notes = compat_settings(settings, shp=shp)
     for n in notes:
         log("WARNING: " + n)
-    R = yield_clean.run(shp, out_dir, S, log=log, source=source, inputs_left_out=inputs_left_out)
+    R = yield_clean.run(shp, out_dir, S, log=log, source=source, inputs_left_out=inputs_left_out,
+                        import_readings=import_readings)
     if notes:
         R.setdefault("warnings", []).extend(notes)
     enrich_level(R, settings, shp=shp)
     for a in R["advice"]:
         log("CHECK: " + a)
     return R
+
+
+def small_area_after_clean(R: dict, polygons_path: str, rule: str = "clip", log=print, extra: dict | None = None,
+                           method: str = "ground", cv_pct=None, interior_m: float = 0.0,
+                           decoded: str | None = None, plot_edits: dict | None = None) -> dict:
+    """The small area cut AFTER the whole-field cleaning (engine/clean/small_area.py), the same on the command line
+    (--small-area / --edge-rule) and in the app: reads the cleaning's flagged file, writes <tag>_small_area.csv and
+    <tag>_small_area.zip next to it, adds R['small_area'] (also to the cleaning JSON on disk) and makes the report
+    again with its section. The clean, flagged and DIFM files are not touched. extra: keys added to the record (the
+    app: when it was measured again after a cleaning, and the figures before it). plot_edits (0.4.4): the readings
+    removed from a plot or put back in it by hand (small_area.plot_edits_of): only the plots are measured with them,
+    the cleaning stays as it is. Returns the record."""
+    from oced_clean._engine.clean import small_area
+    F = R.get("files") or {}
+    fz = F.get("flagged_zip")
+    if not fz or not os.path.exists(fz):
+        raise ValueError("small area: the cleaning has no flagged file to read")
+    out = F.get("dir") or os.path.dirname(fz)
+    tag = os.path.basename(fz)[:-len("_flagged.zip")] if fz.endswith("_flagged.zip") else         os.path.splitext(os.path.basename(fz))[0]
+    # grain / ground also reads the readings the import left out: from the decoded file given (the app's), else the
+    # one the cleaning's import record names (found again in the work's decoded/ folder)
+    rec = small_area.run(fz, polygons_path, out, tag, rule, log=log, method=method, cv_pct=cv_pct,
+                         interior_m=interior_m, decoded=decoded, R=R, plot_edits=plot_edits)
+    if extra:
+        rec.update(extra)
+    R["small_area"] = rec
+    F["small_area_csv"], F["small_area_zip"] = rec["files"]["csv"], rec["files"]["zip"]
+    js = F.get("json")
+    if js and os.path.exists(js):
+        with open(js, encoding="utf-8") as f:
+            D = json.load(f)
+        D["small_area"] = rec
+        D.setdefault("files", {}).update(small_area_csv=F["small_area_csv"], small_area_zip=F["small_area_zip"])
+        with open(js, "w", encoding="utf-8") as f:
+            json.dump(D, f, indent=1, default=yield_clean._json_default)
+    if F.get("report_pdf"):
+        try:
+            from oced_clean._engine.report.clean_report import make_report
+            make_report(R, F["report_pdf"])
+        except Exception as e:                       # the figures stay in the JSON and the CSV
+            log(f"WARNING: the report could not be made again with the small area: {type(e).__name__}: {e}")
+    return rec
+
+
+def small_area_remove(R: dict, log=print) -> bool:
+    """The small area of a cleaning taken away (the app's 'Remove the small area'): R['small_area'] and its files
+    (<tag>_small_area.csv, .zip, _parts.zip, _ground.zip and the report's figures) removed, the cleaning JSON and the report made again without it. The
+    clean, flagged and DIFM files are not touched. True when there was one."""
+    X = R.pop("small_area", None)
+    F = R.get("files") or {}
+    for k in ("small_area_csv", "small_area_zip"):
+        F.pop(k, None)
+    if not X:
+        return False
+    XF = X.get("files") or {}
+    for p in ([XF.get(k) for k in ("csv", "zip", "parts_zip", "ground_zip")]
+              + [v for k, v in XF.items() if str(k).startswith("fig_")]):   # 0.4.0: the report's figures
+        if p and isinstance(p, str) and os.path.isfile(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    js = F.get("json")
+    if js and os.path.exists(js):
+        with open(js, encoding="utf-8") as f:
+            D = json.load(f)
+        D.pop("small_area", None)
+        for k in ("small_area_csv", "small_area_zip"):
+            (D.get("files") or {}).pop(k, None)
+        with open(js, "w", encoding="utf-8") as f:
+            json.dump(D, f, indent=1, default=yield_clean._json_default)
+    if F.get("report_pdf"):
+        try:
+            from oced_clean._engine.report.clean_report import make_report
+            make_report(R, F["report_pdf"])
+        except Exception as e:                       # the record stands
+            log(f"WARNING: the report could not be made again without the small area: {type(e).__name__}: {e}")
+    return True
 
 
 def advice(R: dict) -> list[str]:
@@ -821,38 +909,54 @@ def advice(R: dict) -> list[str]:
 def import_format(source=None, candidate: dict | None = None) -> str | None:
     """The source format engine/sms_import.resolve takes (fmt): a decoded raw dataset's decoder (report / source
     'format': cnh_cn1, jd_jdl, jd_gs3_rcd, isoxml); 'jd_ops_center' for an Operations Center export (a candidate with
-    the
-    Deere metadata's monitor_product or crop, or collapsed from section elements); None for any other point export."""
+    the Deere metadata's monitor_product or crop, or collapsed from section elements); 'point_export' for any other
+    point export (a shapefile, a .kml / .kmz converted to one, an SMS export); both are imported as SMS's generic
+    import of a point file (engine/sms_import.py). None when neither says what the source is."""
+    from oced_clean._engine import sms_import as si
     for x in (source, candidate):
         if isinstance(x, dict) and x.get("format") in detect.DECODERS:
             return x["format"]
     c = candidate if isinstance(candidate, dict) else {}
     if c.get("kind") == "export" and (c.get("monitor_product") or c.get("crop") or c.get("sections")):
-        return "jd_ops_center"
+        return si.OPS_CENTER
+    if c.get("kind") == "export":
+        return si.POINT_EXPORT
     return None
 
 
+SAME_AS_CROP = object()         # import_as_sms: data_crop not given (the data's crop is its `crop` argument)
+
+
 def import_as_sms(shp: str, tag: str, folder: str, import_settings: dict | None = None, crop=None,
-                  log=print, monitor: dict | None = None, fmt: str | None = None, R: dict | None = None) -> tuple:
+                  log=print, monitor: dict | None = None, fmt: str | None = None, R: dict | None = None,
+                  data_crop=SAME_AS_CROP) -> tuple:
     """(path, number of readings imported or None, the import record or None): the file as SMS holds it after its
     import (engine/sms_import.py, the Processing Settings SMS gives this source), written to
     <folder>/<tag>_imported.shp. import_settings: any subset of sms_import.DEFAULTS (None = SMS's defaults; empty
     values = the source's); crop: the crop of the data (a Case IH card's SMS product, e.g. report['crop_name']);
     monitor: the crop definition the file carries (the decode report's or the Operations Center candidate's
-    'monitor_product'); fmt: the source format (import_format: the decoder id, 'jd_ops_center', None); R: settings
-    already resolved (sms_import.resolve) instead of resolving them here. The file itself when the import is off. The
-    record is the one the app keeps per file and the one clean() takes as settings['sms_import'] (S0 then takes its
-    minimum): {resolved, settings (the line of sms_import.describe), sources, defaults, sms_product, family,
-    sources_text, monitor, fmt, crop, left_out, left_out_by_group, applied, n_all, n_in, all_readings, changed,
-    notes}."""
+    'monitor_product'); fmt: the source format (import_format: the decoder id, 'jd_ops_center', 'point_export',
+    None); R: settings already resolved (sms_import.resolve) instead of resolving them here; data_crop: a point
+    export's own crop (its metadata's or columns'; None: it names none, or several): a product chosen that is another
+    crop names the crop used in its Product and Crop columns (sms_import.export_labels), as the app's import does;
+    left out, `crop` is the data's crop (a product chosen that is that crop then changes no text). The file itself
+    when the import is off. The record is the one the app keeps per file and the one clean() takes as settings['sms_import']
+    (S0 then takes its minimum): {resolved, settings (the line of sms_import.describe), sources, defaults,
+    sms_product, family, sources_text, monitor, fmt, crop, left_out, left_out_by_group, applied, n_all, n_in,
+    all_readings, changed, notes, warnings (the file's units: sms_import.unit_checks), own_yields (a point export of an unknown product that keeps its own dry yields),
+    revision (sms_import.IMPORT_REVISION)}. A product not known is said on the log too (note / WARNING)."""
     from oced_clean._engine import sms_import as si
     S = si.settings(import_settings or {})
     if not S["on"]:
         return shp, None, None
     R = R if isinstance(R, dict) and "sources" in R else si.resolve(S, crop, monitor, fmt)
     os.makedirs(folder, exist_ok=True)
-    rep = si.apply(shp, os.path.join(folder, f"{yield_clean.sanitise_tag(tag) or 'run'}_imported.shp"), R)
-    rec = {"resolved": {k: R.get(k) for k in si.DEFAULTS}, "settings": si.describe(R),
+    if data_crop is SAME_AS_CROP:
+        data_crop = crop                                 # the caller named the data's crop as `crop` only
+    labels = (si.export_labels(shp, R, data_crop) if (S["product"] and R.get("family") == "point") else None)
+    rep = si.apply(shp, os.path.join(folder, f"{yield_clean.sanitise_tag(tag) or 'run'}_imported.shp"), R,
+                   labels=labels, keep_crop=si.crop_key(R.get("product")) if labels else None)
+    rec = {"resolved": {k: R.get(k) for k in si.DEFAULTS}, "settings": si.describe(R, rep),
            "sources": dict(R.get("sources") or {}), "defaults": dict(R.get("defaults") or {}),
            "sms_product": R.get("sms_product"), "family": R.get("family"), "sources_text": si.describe_sources(R),
            "monitor": dict(monitor) if isinstance(monitor, dict) else None, "fmt": fmt,
@@ -860,12 +964,25 @@ def import_as_sms(shp: str, tag: str, folder: str, import_settings: dict | None 
            "left_out": dict(rep["left_out"]),
            "left_out_by_group": {k: dict(v) for k, v in (rep.get("left_out_by_group") or {}).items()},
            "applied": dict(rep.get("applied") or {}), "n_all": int(rep["n_in"]), "n_in": int(rep["n_out"]),
-           "all_readings": shp, "changed": list(rep["changed"]), "notes": list(rep["notes"])}
+           "all_readings": shp, "changed": list(rep["changed"]), "notes": list(rep["notes"]),
+           "warnings": list(rep.get("warnings") or []),
+           "own_yields": bool(rep.get("own_yields")), "revision": si.IMPORT_REVISION}
     if rec["left_out"]:
         log(f"import as SMS: {rec['n_all'] - rec['n_in']:,} of {rec['n_all']:,} readings left out ("
             + ", ".join(f"{k} {v:,}" for k, v in rec["left_out"].items()) + f"); {rec['settings']}")
     else:
         log(f"import as SMS: {rec['n_in']:,} readings; {rec['settings']}")
+    # the product not known: a point export's own yields said plainly (choose it with --product), else a warning
+    for n in rec["notes"]:
+        if n == si.OWN_YIELDS_NOTE:
+            log("note: " + n + " (on the command line: --product)")
+        elif n.startswith(si.UNKNOWN_PRODUCT_NOTE):
+            log("WARNING: " + n + " (on the command line: --product)")
+    for w in rec["warnings"]:                            # the file's units (sms_import.unit_checks)
+        log("WARNING: import as SMS: " + w)
+    # a setting asked for that the import could not apply: said as a warning (the cleaning repeats it in its own)
+    for w in si.not_applied(R, rep).values():
+        log("WARNING: import as SMS: " + w)
     return rep["path"], int(rep["n_out"]), rec
 
 
@@ -899,7 +1016,8 @@ def sms_clean_defaults(settings: dict, import_record: dict | None = None) -> dic
     """The cleaning settings the app gives the SMS 3-sigma method, added with setdefault (what the caller set wins):
     the import's weight to volume and dry moisture and the import record itself (settings['sms_import']: S0 takes the
     import's minimum yield), and, with a field of interest, the S1 clip: aoi.buffer_m = the clip's edge tolerance
-    (sms3sigma.DEFAULTS['clip_tolerance_m']) and clip_output True. A cleaning with another method keeps the engine's
+    (settings['sms3sigma']['clip_tolerance_m'] when given, else sms3sigma.DEFAULTS['clip_tolerance_m']) and
+    clip_output True. A cleaning with another method keeps the engine's
     defaults (the 50 m buffer of the OCCD cascade)."""
     from oced_clean._engine.clean import sms3sigma
     S = dict(settings or {})
@@ -914,7 +1032,8 @@ def sms_clean_defaults(settings: dict, import_record: dict | None = None) -> dic
         S.setdefault("sms_import", import_record)
     if str(S.get("method") or "sms3sigma") == "sms3sigma" and isinstance(S.get("aoi"), dict) and S["aoi"].get("file"):
         A = dict(S["aoi"])
-        A.setdefault("buffer_m", float(sms3sigma.DEFAULTS["clip_tolerance_m"]))
+        tol = (S.get("sms3sigma") or {}).get("clip_tolerance_m")       # the S1 tolerance the caller set, if any
+        A.setdefault("buffer_m", float(sms3sigma.DEFAULTS["clip_tolerance_m"] if tol is None else tol))
         A.setdefault("clip_output", True)
         S["aoi"] = A
     return S
@@ -934,7 +1053,7 @@ def recommended_yield_column(R: dict) -> tuple[str, str]:
     With a grower's weight (R['level'] and a leveled column in the clean file) the leveled column is the "real"
     yield and wins over everything: Yld_Lvl_Sy (= Yld_Dry_Sy x factor x L) when the sessions recommend the symmetric
     basis and that column was written, else Yld_Level (= mapped dry yield x factor x L); the reason names the ticket
-    in its unit and L ("leveled to the grower's weight 1,500,000 lb (L = 0.960): the bu/ac now sum to the scale")."""
+    in its unit and L ("leveled to the grower's weight 1,500,000.00 lb (L = 0.960): the bu/ac now sum to the scale")."""
     col = R.get("yield_column_for_difm") or "Yld_Vol_Dr"
     ch = ((R.get("sms3sigma") or {}).get("difm_ready_changes") or {}) if R.get("method") == "sms3sigma" else {}
     reason = ("the dry yield as SMS exports it after Optimize Swath Widths"
@@ -1052,9 +1171,19 @@ def leveled_column(R: dict) -> tuple[str, str] | None:
         reason = str(L["difm_note"]).split("=", 1)[1].strip() if "=" in str(L["difm_note"]) else str(L["difm_note"])
     else:
         gap = L.get("yld_lvl_sy_vs_ticket_pct") if col == sym else L.get("yld_level_vs_ticket_pct")
-        sums = ("the bu/ac now sum to the scale" if gap is not None and abs(float(gap)) <= 0.05 else
-                (f"the column sums to {float(gap):+.2f} % of the weight compared" if gap is not None else
-                 "its total against the weight was not measured"))
+        sums = ("over every processed reading the bu/ac now sum to the scale"
+                if gap is not None and abs(float(gap)) <= 0.05 else
+                (f"over every processed reading the column sums to {float(gap):+.2f} % of the weight compared"
+                 if gap is not None else "its total against the weight was not measured"))
+        if (gap is not None and abs(float(gap)) > 0.05 and (L.get("import_left_out") or {}).get("included_in_L")
+                and L.get("leveled_processed_vs_ticket_pct") is not None):
+            sums += (f" ({L.get('integral_column')} x L {float(L['leveled_processed_vs_ticket_pct']):+.2f} %: the "
+                     "readings Import as SMS left out below its minimum, in the monitor total L is built on, carry "
+                     "the rest)")
+        if L.get("clean_file_level_vs_ticket_pct") is not None and L.get("clean_file_level_column") == col:
+            sums += (f"; the clean file's {col} sums to {float(L['clean_file_level_vs_ticket_pct']):+.2f} % of it"
+                     + (f" (the removed readings carry {float(L['removed_share_of_leveled_pct']):.2f} % of the "
+                        "leveled grain)" if L.get("removed_share_of_leveled_pct") is not None else ""))
         reason = (f"leveled to the grower's weight {tick}"
                   + (f" (L = {float(f):.4f})" if f is not None else (" (per-machine L)" if L.get("per_machine") else ""))
                   + f": {sums}; {basis}")
@@ -1067,15 +1196,20 @@ def difm_note(R: dict) -> str:
     """The clean file and which yield column to map, for the CLI summary."""
     col, reason = recommended_yield_column(R)
     s = (f"The clean shapefile is {os.path.basename(R['files']['difm_ready_zip'])}; the yield to map is "
-         f"{col} ({reason}). For the DIFM platform use the app's step 4 'Shapefile for DIFM' (the layout DIFM reads)")
+         f"{col} ({reason}). For the DIFM platform use the app's step 6 (Final files) 'Shapefile for DIFM' (the layout DIFM reads)")
+    if R.get("manual_edits"):
+        s += ". " + yield_clean.manual_mod.summary_text(R)
     if R.get("level_column_for_difm") and leveled_column(R) is None:
         s += (f"; to work on the scale-ticket level map {R['level_column_for_difm']} instead (level factor "
               f"{level_factor_text(R['level'])})")
     elif leveled_column(R) is not None:
         L = R["level"]
-        mon = L.get("export_total_bu", L.get("export_integral_bu"))
+        mon = L.get("processed_set_integral_bu", L.get("export_total_bu", L.get("export_integral_bu")))
         s += (f". {col} is the real level: the file keeps the monitor's columns"
-              + (f" (monitor total {float(mon):,.0f} bu)" if mon is not None else "")
+              + (f" (monitor total {float(mon):,.2f} bu" + (
+                  f"; L is built on {float(L['export_total_bu']):,.2f} bu with the readings the import left out below "
+                  "its minimum" if (L.get("import_left_out") or {}).get("included_in_L") else "") + ")"
+                 if mon is not None else "")
               + " and adds the leveled ones (Yld_Level"
               + (", Yld_Lvl_Sy" if "Yld_Lvl_Sy" in (R.get("difm_ready_added_columns") or []) else "") + ")")
     if R.get("method") == "sms3sigma":
@@ -1083,7 +1217,7 @@ def difm_note(R: dict) -> str:
         wcol = ch.get("width_column") or "Wdth_Opt"
         added = R.get("difm_ready_added_columns") or ch.get("added") or []
         hw = (R.get("settings") or {}).get("harvester_width_ft")
-        raw = ("the original width is in Wdth_Raw" if "Wdth_Raw" in added else
+        raw = (f"{ch.get('wdth_raw') or 'the original width'} is in Wdth_Raw" if "Wdth_Raw" in added else
                "the export has no width column: the optimised width is the added column Wdth_Opt and the logged width "
                "was the constant harvester width" + (f" {float(hw):g} ft" if hw is not None else ""))
         n_nar, n_scl, n_sh = (int(ch.get(k) or 0) for k in ("n_narrowed_points", "n_scaled_points",
@@ -1095,7 +1229,9 @@ def difm_note(R: dict) -> str:
                   + (f" (the {n_sh:,} shortened ones also carry the new Distance and Speed)" if n_sh else "")
                   + f" (map {wcol} as the swath width; {raw})")
         else:
-            s += (f". Optimize Swath Widths changed no reading: {wcol} and the per-area columns are as logged (map "
+            as_ = ("as imported (a manual swath)" if str(ch.get("wdth_raw") or "").startswith(
+                "the width the file was imported") else "as logged")
+            s += (f". Optimize Swath Widths changed no reading: {wcol} and the per-area columns are {as_} (map "
                   f"{wcol} as the swath width; {raw})")
     extras = []
     if (R.get("sessions") or {}).get("table"):
@@ -1246,6 +1382,65 @@ def find_boundary(root: str) -> str | None:
     return None
 
 
+POLYGON_EXTS = (".geojson", ".json", ".gpkg", ".kml", ".kmz", ".shp")
+POLYGON_WALK_MAX = 20000          # files looked at under the input roots (a large card folder: the first ones only)
+POLYGON_EXPORT_MIN = 12           # a polygon file with more features than this AND a yield / rate column: an export
+
+
+def polygon_layers(roots, max_files: int = POLYGON_WALK_MAX) -> list:
+    """The polygon files carried with the data under the input roots (app step 1, 'Found in the input'): every
+    .shp / .geojson / .json / .gpkg / .kml / .kmz with a polygon geometry, as [{path, name, n_polygons, area_ac,
+    is_plan, needs_choice, zones: [class column candidates of 2 to 12 zones], kinds: ['boundary'] (+ 'zones')}].
+    A yield or as-applied POLYGON export (a yield or rate column and more than POLYGON_EXPORT_MIN polygons) is left
+    out. Nothing is applied here: a polygon layer in a card can be a trial plan, a prescription or a guidance area."""
+    import pyogrio
+    out, seen, n = [], set(), 0
+    for root in [r for r in (roots or []) if r and os.path.isdir(str(r))]:
+        for dp, dn, fn in os.walk(str(root)):
+            dn.sort()
+            for f in sorted(fn):
+                n += 1
+                if n > max_files:
+                    return out
+                if os.path.splitext(f)[1].lower() not in POLYGON_EXTS:
+                    continue
+                p = os.path.abspath(os.path.join(dp, f))
+                if os.path.normcase(p) in seen:
+                    continue
+                seen.add(os.path.normcase(p))
+                try:
+                    info = pyogrio.read_info(p)
+                except Exception:                    # noqa: BLE001 - not a vector file OCED can read
+                    continue
+                if "polygon" not in str(info.get("geometry_type") or "").lower():
+                    continue
+                fields = [str(x) for x in (info.get("fields") if info.get("fields") is not None else [])]
+                nf = int(info.get("features") or 0)
+                det = yield_clean.detect_columns(fields)
+                ratey = bool(det.get("yield") or det.get("wet_mass_lbac")) or any(
+                    str(c).lower().startswith(("rt_apd", "rt_tgt", "rate", "appl")) for c in fields)
+                if ratey and nf > POLYGON_EXPORT_MIN:
+                    continue                         # a yield / as-applied polygon export, not a boundary
+                rec = {"path": p, "name": os.path.basename(p), "n_polygons": nf, "area_ac": None, "is_plan": False,
+                       "needs_choice": False, "zones": [], "kinds": ["boundary"]}
+                try:
+                    P = read_plan(p)
+                    rec.update(n_polygons=int(P["n_polygons"]), area_ac=float(P["area_ac"]),
+                               is_plan=bool(P.get("is_plan")), needs_choice=bool(P.get("needs_choice")))
+                except Exception:                    # noqa: BLE001 - listed without its area; the app says why at Use
+                    pass
+                try:
+                    from oced_clean._engine import zones as _zn
+                    zm = _zn.prepare(p, None)
+                    rec["zones"] = [dict(c) for c in zm.columns if 2 <= int(c.get("n_classes") or 0) <= 12]
+                except Exception:                    # noqa: BLE001 - no zone column
+                    rec["zones"] = []
+                if rec["zones"]:
+                    rec["kinds"].append("zones")
+                out.append(rec)
+    return out
+
+
 # ================================================================================================ field of interest
 AOI_EXTS = (".shp", ".zip", ".geojson", ".json", ".gpkg", ".kml", ".kmz")
 AOI_PRESELECT_SHARE = 0.20        # a unit with >= 20 % of its readings inside the AOI + buffer is pre-selected (house)
@@ -1328,6 +1523,11 @@ def _read_plan_fallback(path, id_col=None, rate_col=None, headland_types=None, f
     if not len(gdf):
         raise ValueError(f"{os.path.basename(path)} holds no polygon")
     if gdf.crs is None:
+        x0, y0, x1, y1 = (float(v) for v in gdf.total_bounds)
+        if not (-180 <= x0 <= x1 <= 180 and -90 <= y0 <= y1 <= 90):        # as aoi.require_degrees
+            raise ValueError(f"{os.path.basename(path)} has no coordinate system (.prj) and its coordinates "
+                             f"({x0:,.0f} .. {x1:,.0f}, {y0:,.0f} .. {y1:,.0f}) are not degrees: add the file's .prj "
+                             "(e.g. its UTM zone) next to it and load it again")
         gdf = gdf.set_crs("EPSG:4326")
     gdf = gdf.reset_index(drop=True)
     utm = gdf.estimate_utm_crs()
@@ -1577,11 +1777,11 @@ def export_readings(shp: str) -> pd.DataFrame:
 
 
 def units_inside_aoi(candidate: dict, units, aoi_union, opts, workdir: str, buffer_m: float = AOI_BUFFER_M,
-                     log=_quiet, decoder_kwargs: dict | None = None) -> dict:
+                     log=_quiet, decoder_kwargs: dict | None = None, counts: dict | None = None) -> dict:
     """{unit_id: share of the unit's readings inside aoi_union (WGS 84) buffered by buffer_m} for the units of the
     latest season (Unit.default); a unit of another season gets None (not measured). Every measured unit is decoded
     once (positions cached per work folder and decoder options), so changing the AOI costs no second decode. A unit
-    with no decodable reading gets 0.0."""
+    with no decodable reading gets 0.0. counts (a dict, optional) receives {unit_id: (readings inside, readings)}."""
     import shapely
     opts = opts if opts is not None else detect.default_options(candidate["decoder"])
     poly = buffer_wgs84(aoi_union, buffer_m)
@@ -1597,8 +1797,19 @@ def units_inside_aoi(candidate: dict, units, aoi_union, opts, workdir: str, buff
             continue
         inside = shapely.contains_xy(poly, lon, lat)
         out[u.id] = float(inside.mean())
+        if counts is not None:
+            counts[u.id] = (int(inside.sum()), int(len(lon)))
         log(f"unit {u.id}: {100 * out[u.id]:.2f} % of {len(lon):,} readings inside the AOI + {buffer_m:g} m")
     return out
+
+
+def aoi_unit_left_out(unit, share: float, count=None) -> str:
+    """The sentence of a unit left out by the field of interest's pre-selection although some of its readings lie
+    inside (0 < share < AOI_PRESELECT_SHARE): the unit, its share and readings, and how to keep it."""
+    n = (f" ({count[0]:,} of {count[1]:,} readings)" if count else "")
+    return (f"unit {unit.id} ({unit.label}) left out: {100 * share:.2f} % of its readings{n} lie inside the field of "
+            f"interest + {AOI_BUFFER_M:g} m, under the {100 * AOI_PRESELECT_SHARE:.0f} % that pre-selects a unit; if "
+            "this combine harvested part of the field, choose the units with --units")
 
 
 def units_aoi_distance_m(candidate: dict, units, aoi_union, opts, workdir: str,
@@ -1647,9 +1858,11 @@ def machine_summary(shp: str, machine_col: str | None, yield_col: str | None,
 
 def export_crop_guess(shp: str, product_col: str = "Product", crop_col: str = "Crop") -> str | None:
     """The crop key of common.CROPS carried by an export: the 'Crop' column a decoded file holds (the crop the decoder
-    used, written by engine.run.decode), else the key that the most frequent product name contains; None when
-    unknown (a variety name says nothing about the crop)."""
+    used, written by engine.run.decode), else the crop of the most frequent product name, by the crop key of the
+    import (sms_import.crop_key: 'Wheat - Durum' -> durum, as the app reads it); None when unknown (a variety name
+    says nothing about the crop)."""
     import pyogrio
+    from oced_clean._engine import sms_import as si
     try:
         info = pyogrio.read_info(shp)
         fields = list(info["fields"])
@@ -1657,9 +1870,9 @@ def export_crop_guess(shp: str, product_col: str = "Product", crop_col: str = "C
             c = pyogrio.read_dataframe(shp, columns=[crop_col], read_geometry=False)[crop_col].astype(str)
             c = c[c.str.strip() != ""]
             if len(c):
-                top = str(c.mode().iloc[0]).strip().lower()
-                if top in common.CROPS:
-                    return top
+                k = si.crop_key(str(c.mode().iloc[0]).strip())
+                if k:
+                    return k
         if product_col not in fields:
             return None
         v = pyogrio.read_dataframe(shp, columns=[product_col], read_geometry=False)[product_col].astype(str)
@@ -1667,11 +1880,8 @@ def export_crop_guess(shp: str, product_col: str = "Product", crop_col: str = "C
         return None
     if not len(v):
         return None
-    top = str(v.mode().iloc[0]).strip().lower()
-    for k in common.CROPS:
-        if k in top or (k == "soybeans" and "soy" in top):
-            return k
-    return None
+    top = str(v.mode().iloc[0]).strip()
+    return si.crop_key(top) or ("soybeans" if "soy" in top.lower() else None)
 
 
 # ================================================================================================ CLI
@@ -1721,8 +1931,10 @@ def main(argv=None) -> int:
     ap.add_argument("--ticket-area-ac", type=float, default=None, metavar="AC",
                     help="with --ticket-unit bu/ac: the acres the grower's yield is over (default: the boundary's "
                          "area, else the area the readings swept)")
-    ap.add_argument("--ticket-basis", choices=["wet", "dry"], default="wet",
-                    help="wet (default): the scale weighed wet grain; dry: the weight is already at the standard moisture")
+    ap.add_argument("--ticket-basis", choices=["wet", "dry"], default=None,
+                    help="dry (the default): the weight is at the standard moisture; wet: the scale weighed the grain "
+                         "as delivered (the default with --ticket-moisture). --scale-ticket-bu (legacy) keeps wet as "
+                         "its default")
     ap.add_argument("--ticket-moisture", type=float, default=None, metavar="PCT",
                     help="moisture of the weighed grain, when the ticket gives it (wet basis only)")
     ap.add_argument("--scale-ticket-bu", type=float, default=None, metavar="BU",
@@ -1730,7 +1942,7 @@ def main(argv=None) -> int:
     ap.add_argument("--boundary", default=None, help="field boundary polygon file (level diagnostics only; prefer --aoi)")
     ap.add_argument("--aoi", default=None, help="field of interest: boundary or trial-design polygon file (.shp, .zip, "
                     ".geojson, .gpkg, .kml, .kmz). SMS 3-sigma (the default method): the S1 clip, records outside it "
-                    "(beyond the 1 cm edge tolerance) set aside before the cleaning, as in the app; --method occd: "
+                    "(beyond the S1 edge tolerance, 0 by default) set aside before the cleaning, as in the app; --method occd: "
                     "records outside it + 50 m dropped before the cascade. The clean file is clipped to it, a design "
                     "adds Plot_Id / Tgt_Rate; with raw data the units are chosen by their share of readings inside it "
                     "(>= 20 %%) instead of the monitor's field name")
@@ -1768,8 +1980,12 @@ def main(argv=None) -> int:
                          "it cut (measured from its own back-and-forth passes): warn (default), auto (move the points "
                          "back before Optimize Swath Widths) or off")
     ap.add_argument("--sms-min-yield", type=float, default=None,
-                    help="SMS 3-sigma: the import minimum of S0 in bu/ac (default 5; 0 = no check on the yield, for a "
-                         "file that was already imported with another minimum)")
+                    help="SMS 3-sigma: the minimum dry yield of S0 in bu/ac for a file cleaned without the import "
+                         "(--no-sms-import; default 5; 0 = no check on the yield). With the import on (the default), "
+                         "S0 takes the import's own minimum (--min-yield), which already left out every reading below "
+                         "it: a different value here is not used and a warning names the minimum in force")
+    ap.add_argument("--manual-edits", default=None, metavar="FILE.json",
+                    help="SMS 3-sigma: readings removed or kept by hand (an edits file, engine/clean/manual_edits.py)")
     ap.add_argument("--no-sms-import", action="store_true",
                     help="clean the file as it is, without the import as SMS (engine/sms_import.py) the app and this "
                          "command run by default")
@@ -1780,16 +1996,52 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-moisture", type=float, default=None, metavar="PCT",
                     help="import as SMS: Dry Moisture (%%; default: the product's)")
     ap.add_argument("--min-yield", type=float, default=None, metavar="BU",
-                    help="import as SMS: Min. Yield Volume (bu/ac; default 5; 0 = none). S0 of the cleaning takes it")
+                    help="import as SMS: Min. Yield Volume (bu/ac; default: John Deere files and ISOXML task data 5, "
+                         "Case IH / New Holland cards the product's (5; canola and flax 10; rye 0), a point export 0, "
+                         "as SMS's generic import keeps every reading; 0 = none). S0 of the cleaning takes it")
     ap.add_argument("--max-yield", type=float, default=None, metavar="BU",
-                    help="import as SMS: Max. Yield Volume (bu/ac; default: the product's)")
+                    help="import as SMS: Max. Yield Volume (bu/ac; default: John Deere files and ISOXML 10,000, Case "
+                         "IH / New Holland cards the product's, a point export none)")
     ap.add_argument("--expand-dry-moisture", action="store_true",
                     help="import as SMS: Expand Dry Moisture on (grain drier than the dry moisture is raised to it; "
                          "SMS's default and the app's is off)")
+    # the values the app's step 1 / step 2 can type by hand (engine/sms_import.py DEFAULTS), one flag each
+    ap.add_argument("--manual-swath", type=float, default=None, metavar="FT",
+                    help="import as SMS: Use Manual Swath at this width (ft; the app's 'Manual swath'): the logged "
+                         "width is replaced and the per-area yields scaled by logged / manual, the grain mass kept")
+    ap.add_argument("--manual-moisture", type=float, default=None, metavar="PCT",
+                    help="import as SMS: Use Manual Moisture (%%, used with 2 decimals as the app's box; the app's "
+                         "'Manual moisture'): every reading at this moisture, the dry yield computed again from it")
+    ap.add_argument("--start-delay", type=float, default=None, metavar="S",
+                    help="import as SMS: Start Delay (s): the first seconds of every pass left out (default 0)")
+    ap.add_argument("--stop-delay", type=float, default=None, metavar="S",
+                    help="import as SMS: Stop Delay (s): the last seconds of every pass left out (default 0)")
+    ap.add_argument("--flow-shift", type=float, default=None, metavar="S",
+                    help="import as SMS: Flow Shift (s): the grain mass of a reading moved to the position logged that "
+                         "many seconds earlier (+) or later (-), within each run of continuous logging (default 0)")
     ap.add_argument("--attributes", default=None, metavar="A,B",
                     help="a planter / sprayer point file: the columns filtered with 3-sigma, in order "
                          "(engine/clean/applied3s.py; default: the applied rate found and the speed)")
     ap.add_argument("--copy-folders", action="store_true", help="copy input folders into the work folder")
+    ap.add_argument("--small-area", default=None, metavar="FILE",
+                    help="small area cut AFTER the whole-field cleaning: a polygon file (zip / shp / geojson / gpkg / "
+                         "kml / kmz; one or several polygons, named by their name column or numbered); the kept "
+                         "readings counted per polygon go to <tag>_small_area.csv / .zip (engine/clean/small_area.py)")
+    ap.add_argument("--edge-rule", choices=["clip", "full", "point"], default="clip",
+                    help="small area, the cleaned map average: clip = the footprint clipped by the polygon's line "
+                         "(area-weighted; default), full = the whole footprint inside (as SMS's query), point = the "
+                         "reading's point inside")
+    ap.add_argument("--small-area-method", choices=["ground", "cleaned", "sms"], default="ground",
+                    help="small area: the figure it leads with (all three are measured): ground = grain / ground "
+                         "(default: every reading inside, the removed and the import's left-out ones too, each "
+                         "logged strip clipped by the line, grain over the ground the strips cover), cleaned = the "
+                         "cleaned map average (0.3.6), sms = as SMS's query (whole strips inside)")
+    ap.add_argument("--small-area-cv", type=float, default=None, metavar="PCT",
+                    help="small area: the load-to-load CV (%%) of the combine's calibration: the calibration range "
+                         "(+- 1.96 x CV x yield) and the differences between polygons")
+    ap.add_argument("--small-area-interior", type=float, default=0.0, metavar="M",
+                    help="small area: metres off each end of every polygon along its long axis (the ends of a pass "
+                         "read low, so the interior reads higher than the whole pass; default 0)")
     a = ap.parse_args(argv)
     try:
         return _cli(a)
@@ -1817,6 +2069,11 @@ def _count(n) -> str:
 
 
 def _cli(a) -> int:
+    if a.small_area:                            # a bad polygon file stops before the decode
+        from oced_clean._engine.clean import small_area as _sa
+        _sa.read_polygons(a.small_area)
+    if a.manual_edits:                          # a bad edits file (a key in both lists ...) stops before the decode
+        yield_clean.manual_mod.read_edits(a.manual_edits)
     work = os.path.abspath(a.out)
     for sub in ("input", "decoded", "output"):
         os.makedirs(os.path.join(work, sub), exist_ok=True)
@@ -1875,8 +2132,30 @@ def _cli(a) -> int:
             imp_set[k] = v
     if a.expand_dry_moisture:
         imp_set["expand_dry_moisture"] = True
+    # the manual values: the same keys the app's step 1 sets (sms_import.DEFAULTS)
+    if a.manual_swath is not None:
+        imp_set.update(use_manual_swath=True, manual_swath_ft=a.manual_swath)
+    if a.manual_moisture is not None:
+        imp_set.update(use_manual_moisture=True, manual_moisture_pct=a.manual_moisture)
+    for k, v in (("start_delay_s", a.start_delay), ("stop_delay_s", a.stop_delay), ("flow_shift_s", a.flow_shift)):
+        if v is not None:
+            imp_set[k] = v
+    manual = [f for f, v in (("--manual-swath", a.manual_swath), ("--manual-moisture", a.manual_moisture),
+                             ("--start-delay", a.start_delay), ("--stop-delay", a.stop_delay),
+                             ("--flow-shift", a.flow_shift)) if v is not None]
+    if manual and a.no_sms_import:
+        raise ValueError(f"{', '.join(manual)} set the import as SMS, which --no-sms-import switches off: drop one "
+                         "or the other")
+    if a.manual_moisture is not None:
+        from oced_clean._engine import sms_import as si
+        used = si.round_manual_moisture(a.manual_moisture)
+        if used != float(a.manual_moisture):
+            _print(f"  note: --manual-moisture {a.manual_moisture:g} % is used as {used:.2f} % (2 decimals, as the "
+                   "app's box)")
     imp_rec = None
     dec = None
+    data_crop = None
+    aoi_left_out = []
     if cand["kind"] == "raw":
         everything = bool(a.units and a.units.strip().lower() == "all")
         ids = None
@@ -1891,10 +2170,18 @@ def _cli(a) -> int:
             # the field of interest chooses the units: >= 20 % of the readings inside the AOI + 50 m
             _print(f"\nMeasuring the share of every latest-season unit inside the field of interest + "
                    f"{AOI_BUFFER_M:g} m ...")
-            shares = units_inside_aoi(cand, units, plan_union_wgs84(plan), opts, work, log=lambda m: _print("  " + m))
+            n_in_aoi = {}
+            shares = units_inside_aoi(cand, units, plan_union_wgs84(plan), opts, work, log=lambda m: _print("  " + m),
+                                      counts=n_in_aoi)
             pool = [u for u in units if (shares.get(u.id) or 0.0) >= AOI_PRESELECT_SHARE]
             if a.year:
                 pool = [u for u in pool if u.year == a.year]
+            # a unit with some of its readings inside but under the share is left out: said, never silently
+            aoi_left_out = [aoi_unit_left_out(u, shares[u.id], n_in_aoi.get(u.id)) for u in units
+                            if shares.get(u.id) is not None and 0.0 < shares[u.id] < AOI_PRESELECT_SHARE
+                            and (not a.year or u.year == a.year)]
+            for w in aoi_left_out:
+                _print("  WARNING: " + w)
             if not pool:
                 dist = units_aoi_distance_m(cand, units, plan_union_wgs84(plan), opts, work)
                 near = min(dist.values()) if dist else float("nan")
@@ -1936,13 +2223,17 @@ def _cli(a) -> int:
         imp_crop = a.product or rep.get("crop_name") or imp_crop
     else:
         shp = cand["path"]
-        imp_crop = a.product or a.crop or export_crop_guess(shp)
+        # the crop of the export as the app takes it: an Operations Center export's crop name (its metadata), else
+        # the file's Crop / Product column
+        data_crop = a.crop or cand.get("crop") or export_crop_guess(shp)
+        imp_crop = a.product or data_crop
         imp_mon, imp_fmt = cand.get("monitor_product"), import_format(None, cand)
     if not a.no_sms_import:
         _print("\nImport as SMS:")
         tag_i = (a.tag or (dec["tag"] if dec else os.path.splitext(os.path.basename(shp))[0]))
         shp, _n_i, imp_rec = import_as_sms(shp, tag_i, os.path.join(work, "decoded"), imp_set, crop=imp_crop,
-                                           log=lambda m: _print("  " + m), monitor=imp_mon, fmt=imp_fmt)
+                                           log=lambda m: _print("  " + m), monitor=imp_mon, fmt=imp_fmt,
+                                           data_crop=data_crop)
         if imp_rec:
             _print(f"  values from: {imp_rec['sources_text']}")
 
@@ -1955,7 +2246,8 @@ def _cli(a) -> int:
                          "standard moisture, so the ticket's moisture would be ignored): drop it or give the weight as "
                          "the scale wrote it with --ticket-basis wet")
     if a.scale_ticket is not None:
-        settings["scale_ticket"] = {"value": a.scale_ticket, "unit": a.ticket_unit or "lb", "basis": a.ticket_basis,
+        settings["scale_ticket"] = {"value": a.scale_ticket, "unit": a.ticket_unit or "lb",
+                                    "basis": a.ticket_basis or yield_clean.ticket_basis_default(a.ticket_moisture),
                                     "moisture_pct": a.ticket_moisture, "note": None,
                                     "area_ac": a.ticket_area_ac if (a.ticket_unit == "bu/ac") else None}
     if a.scale_ticket_bu is not None:
@@ -1963,8 +2255,7 @@ def _cli(a) -> int:
             raise ValueError("--scale-ticket-bu is the legacy ticket in bushels and takes no unit or moisture: use "
                              "--scale-ticket VALUE --ticket-unit lb|kg|bu|t [--ticket-moisture PCT] instead")
         settings["scale_ticket_bu"] = a.scale_ticket_bu
-        if a.ticket_basis:
-            settings["scale_ticket_basis"] = a.ticket_basis
+        settings["scale_ticket_basis"] = a.ticket_basis or "wet"     # the legacy alias keeps the v1 default
     if a.test_weight is not None and settings.get("scale_ticket"):
         settings.setdefault("test_weight_lb_bu", a.test_weight)   # the same test weight converts the ticket
     if a.boundary:
@@ -2011,12 +2302,18 @@ def _cli(a) -> int:
         settings["sms3sigma"] = dict(settings.get("sms3sigma") or {}, swath_scope=a.sms_swath_scope)
     if a.sms_swath_bias:
         settings["sms3sigma"] = dict(settings.get("sms3sigma") or {}, swath_bias=a.sms_swath_bias)
+    if a.manual_edits:
+        settings["manual_edits"] = os.path.abspath(a.manual_edits)
     # as the app: the import's weight, moisture and minimum, and the SMS clip of the field of interest
     settings = sms_clean_defaults(settings, imp_rec)
     out = free_output_dir(work)
     _print("\nCleaning:")
     R = clean(shp, out, settings, log=lambda m: _print("  " + m), source=dec["source"] if dec else None,
-              inputs_left_out=cand.get("inputs_left_out"))
+              inputs_left_out=list(cand.get("inputs_left_out") or []) + aoi_left_out)
+    if a.small_area:
+        small_area_after_clean(R, os.path.abspath(a.small_area), a.edge_rule, log=lambda m: _print("  " + m),
+                               method=a.small_area_method, cv_pct=a.small_area_cv,
+                               interior_m=float(a.small_area_interior or 0.0))
     _print("")
     _print(pd.DataFrame(R["cascade"])[["filter", "on", "removed", "remaining"]].to_string(index=False))
     f8 = R["f8"]
@@ -2026,11 +2323,14 @@ def _cli(a) -> int:
     if dec:
         _print(f"  decoded points   {dec['zip']}")
     _print(f"  points           {R['n_in']:,} in -> {R['n_kept']:,} kept ({R['removed_pct']:.2f} % removed)")
+    if R.get("manual_edits"):
+        _print(f"  manual edits     {yield_clean.manual_mod.summary_text(R)}")
     if R.get("method") == "sms3sigma":
         M3 = R.get("sms3sigma") or {}
         sw, gr = M3.get("swath") or {}, M3.get("grouping") or {}
-        _print(f"  method           SMS 3-sigma, {gr.get('n_groups')} group(s) ({gr.get('mode')}); swath "
-               f"{sw.get('n_removed', 0):,} removed, {sw.get('n_narrowed', 0):,} narrowed")
+        _print(f"  method           SMS 3-sigma, {gr.get('n_groups')} group(s) ({gr.get('mode')}); swath step "
+               f"(before the 3-sigma filters) {sw.get('n_removed', 0):,} removed, {sw.get('n_narrowed', 0):,} "
+               "narrowed")
     else:
         _print(f"  F8 overlap       {f8['mode']}, threshold "
                f"{'-' if f8['threshold'] is None else format(100 * f8['threshold'], '.3g') + ' %'}")
@@ -2060,6 +2360,15 @@ def _cli(a) -> int:
         c = L.get("closure") or {}
         if c.get("verdict"):
             _print(f"  closure          {c['verdict']}")
+        lo = L.get("import_left_out") or {}
+        if lo.get("steps"):
+            _print("  import left out  " + "; ".join(f"{v['n']:,} {k}: {v['bu']:,.2f} bu over {v['area_ac']:,.2f} ac"
+                                                  for k, v in lo["steps"].items() if v.get("n"))
+                   + f" (inside the field, {lo.get('basis')} basis; below the minimum "
+                     f"{float(lo.get('share_of_monitor_pct') or 0):.2f} % of the monitor total"
+                   + ("; in the monitor total L is built on)" if lo.get("included_in_L") else
+                      (f"; with it L would be {float(lo['factor_with_below_min']):.4f})"
+                       if lo.get("factor_with_below_min") is not None else ")")))
         tt = (R.get("machines") or {}).get("ticket_test") or {}
         if tt and (tt.get("candidates") or tt.get("rejected")):
             # only a factor above the max is tested against the weight (machines.ticket_closure)
@@ -2075,7 +2384,11 @@ def _cli(a) -> int:
         _print(f"  seams            {se['text']}")
     fm = R.get("final_map") or {}
     if fm:
-        _print(f"  final map        {fm['column']}: mean {fm['mean']:,.2f} bu/ac over {fm['n_points']:,} points "
+        avg = fm.get("average_area_weighted")
+        _print(f"  final map        {fm['column']}: "
+               + (f"average {float(avg):,.2f} bu/ac (total / area, as the SMS Summary's Avg. Yield), plain point "
+                  if avg is not None else "")
+               + f"mean {fm['mean']:,.2f} bu/ac over {fm['n_points']:,} points "
                f"(fig_clean_final.png); " + "; ".join(fm.get("applied") or []))
     if imp_rec:
         _print(f"  import as SMS    {imp_rec['n_in']:,} of {imp_rec['n_all']:,} readings ({imp_rec['settings']})")
@@ -2088,6 +2401,11 @@ def _cli(a) -> int:
                   f" + {bm:g} m")
                + f", {_count(A.get('n_outside_buffer'))} set aside before the cleaning, "
                f"{_count(A.get('n_output_outside_aoi'))} kept points outside the field left out of the clean file")
+    if R.get("small_area"):
+        from oced_clean._engine.clean import small_area as _sa
+        _print(f"  small area       {_sa.summary_text(R['small_area'])}")
+        _print(f"  small area files {R['small_area']['files']['csv']}"
+               + (f", {R['small_area']['files']['zip']}" if R['small_area']['files'].get('zip') else ""))
     _print(f"  warnings         {len(R['warnings'])}" + (" (see the report)" if R["warnings"] else ""))
     for x in R["advice"]:
         _print(f"  check            {x}")

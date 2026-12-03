@@ -16,9 +16,11 @@ every step, as the user reads them again in Edit Legend after each filter:
       already checked against the minimum of ITS import, and settings['sms_import'] (the import record, e.g.
       engine.run.import_as_sms) makes S0 take that minimum (yield_clean.sms_min_yield); without a record the caller's
       min_yield is used. None or 0 = no minimum; a negative dry yield is removed whatever the minimum.
-  S1  Clip To Field Boundary: the logged point inside the field of interest (a point on the boundary edge counts as
-      inside: clip_tolerance_m = 1 cm, as SMS counts it). Skipped without a
-      field of interest.
+  S1  Clip To Field Boundary: the logged point inside the field of interest (clip_tolerance_m = 0: SMS removes
+      readings whose logged point lies less than 1 cm outside; a larger value widens the edge). A point exactly on
+      the edge is outside at 0. The field of interest is the union of its polygons: a reading in a gap between two
+      of them (a field drawn in parts, a design, a prescription) is outside at 0, as at the edge; a tolerance above 0
+      closes gaps up to twice its width. Skipped without a field of interest.
       With the OCCD field-of-interest pre-step (records > 50 m away set aside first) the SMS clip count is the pre-step
       plus S1.
   S2  Optimize Swath Widths, option "individual swath rectangles" with "Scale Per Area attribute values": in harvest
@@ -28,9 +30,17 @@ every step, as the user reads them again in Edit Legend after each filter:
       shortened (Distance, and Speed = Distance / Duration). The per-area values (yield, mass per area, fuel per area)
       of a narrowed or shortened reading are multiplied by its old / new area (W x D) / (W' x D') (mass is
       conserved). engine/clean/sms_swath.py (reverse-engineered from SMS raw vs cleaned exports and SMS's cleaning
-      logs). The datasets run in the order of the start time / date in their names, and the
-      logged files of a GreenStar 4 SMS export, listed in file-name order, are put back in time order first
-      (swath_order auto). swath_scope "operation" (default) tests every reading against the ground cut by all the
+      logs). A reading logged with a swath width of 0 (a rectangle of no area: the header up, every section off) is
+      removed here; a point export imported with no minimum yield brings them (from the step counts of an SMS
+      cleaning, not matched reading by reading). The processing order (swath_order auto): the time of every reading
+      when the file has one; a point file (its import record says family 'point') without a time per reading in the
+      file's own row order, as one block (SMS holds such a file as one dataset in the order of its import: measured
+      on the clean export of one file); else the datasets in the order of the start time / date in their names, and
+      the logged files of a GreenStar 4 SMS export, listed in file-name order, put back in time order first (also when
+      the GreenStar 4 export is a point file). swath_order "file" takes the file's own row order for any file (also
+      over a time per reading), "chain" re-chains the file blocks of every dataset. The cleaning record says the order
+      and why (swath 'order', 'order_basis', 'order_reason').
+      swath_scope "operation" (default) tests every reading against the ground cut by all the
       combines, as SMS does when they are datasets of one instance; "machine" tests it against its own combine's
       ground only, as in an SMS cleaning made with one instance per combine.
       Before the rectangles are built, every combine's lateral bias is measured (lateral_bias: how far its logged
@@ -42,6 +52,8 @@ every step, as the user reads them again in Edit Legend after each filter:
       between log files).
       NOT ESTABLISHED against SMS, so off by default: swath_bias "auto" and swath_scope "machine"; the no-value rule
       of S3 / S4 below (tested on synthetic data only).
+  SM  Only with a manual edits file: the readings removed by hand leave here, and the readings kept by hand are never
+      cut by S3-S5 (engine/clean/manual_edits.py; not an SMS step).
   S3  Moisture: keep mean +/- k SD (k = 3); a negative lower limit is typed as 0 (as the SMS logs show it: 0.00).
   S4  Speed: keep mean +/- k SD; a negative lower limit is typed as 0.
       The order of S3 and S4 is the setting filter_order: "moisture_speed" (the project's method, the default) or
@@ -63,8 +75,9 @@ that: one group per combine when several are found, one group for the field when
 apart from what the file itself holds, never from a side file: the machine column, else the sources / VINs of the SMS
 dataset names (dataset_machines), else the display serials at the end of the dataset names. When the file does not
 tell the combines apart (a GreenStar export whose tasks all end with the same monitor name), "auto" takes the whole
-file as one group and warns when it holds more than one task. "task" (one group per task) and "field" stay as explicit
-choices (an SMS cleaning made task by task). S0-S2 always run over the whole
+file as one group and always warns (one merged dataset of several combines is one task, and nothing else would say
+it). "task" (one group per task) and "field" stay as explicit choices (an SMS cleaning made task by task); "field"
+with several combines found warns that they are cleaned as one group. S0-S2 always run over the whole
 operation.
 
 A task is: the dataset (with the Ops Center '#log' split when the record id restarts) for SMS / Ops Center exports and
@@ -85,7 +98,8 @@ DEFAULTS = {
     "min_yield": 5.0,           # S0: SMS import minimum dry yield (bu/ac); None or 0 = no check on the yield (the
                                 # caller passes the minimum of the file's own import, engine/sms_import.py)
     "clip": True,               # S1: Clip To Field Boundary (needs a field of interest)
-    "clip_tolerance_m": 0.01,   # S1: a point within this distance outside the boundary counts as inside (edge point)
+    "clip_tolerance_m": 0.0,    # S1: a point within this distance outside the boundary counts as inside; SMS keeps
+                                # no reading outside (even under 1 cm): 0
     "swath": True,              # S2: Optimize Swath Widths (individual swath rectangles)
     "scale_per_area": True,     # S2: per-area values (yield, mass per area) scaled to the new area
     "swath_passes": 1,          # S2: 2 reproduces a chain where Clip + Optimize Swath Widths was added twice
@@ -100,7 +114,8 @@ DEFAULTS = {
     "round_decimals": 2,        # the limits as typed in SMS (None = full precision)
     "yield_floor": 0.0,         # the lower limit is floored here (None = no floor)
     "swath_params": None,       # advanced: overrides of engine.clean.sms_swath.DEFAULTS
-    "swath_order": "auto",      # S2 processing order: auto | file | chain (GreenStar 4 file blocks re-chained)
+    "swath_order": "auto",      # S2 processing order: auto | file (the file's own row order) | chain (file blocks
+                                # re-chained); auto: time, else the row order of a point file, else dataset start
     "swath_scope": "operation",  # S2 over: operation (all combines together: one SMS instance) | machine (each
                                  # combine alone: an SMS cleaning with one instance per combine)
     "swath_bias": "warn",        # S2: a combine whose logged points sit beside the centre of the strip it cut
@@ -114,6 +129,7 @@ SWATH_BIASES = ("warn", "auto", "off")
 BIAS_MIN_FT = 1.0           # a lateral bias of this size (ft) or more is reported (and moved with swath_bias auto)
 BIAS_MIN_PAIRS = 200        # ... when measured on this many readings or more with an opposite pass on each side
 CLUSTER_GAP_M = 500.0       # without a clip: a warning when the readings form groups farther apart than this
+NO_WIDTH_REASON = "logged swath width 0"    # S2: a reading with no width, removed (stats removed_by_reason)
 BIAS_KNN = 64               # lateral_bias: neighbours asked per reading (k-nearest within the search radius) ...
 BIAS_KNN_MAX = 512          # ... and for a reading whose 64th neighbour is still inside the radius
 BIAS_CHUNK = 4096           # ... readings per query block (peak memory ~ BIAS_CHUNK x BIAS_KNN cells)
@@ -126,7 +142,15 @@ LEGACY_FILTER_ORDER = "speed_moisture"                # what a cleaning record w
 #   1  S3 speed, S4 moisture; group_by auto = one group per task with several combines
 #   2  S3 moisture, S4 speed (filter_order); group_by auto = one group per combine; a reading without a value is
 #      not removed by that filter; S0 takes the minimum it is given
-METHOD_REVISION = 2
+#   3  S2 removes the readings logged with a swath width of 0 (NO_WIDTH_REASON); a cleaning of an earlier revision
+#      whose S2 met such readings is cleaned again (engine/works.py clean_again_reason reads its flagged file)
+#   4  S2 takes a point file without a time per reading in the file's own row order (swath_order auto), and
+#      swath_order 'file' is the file's own row order for every file; a cleaning of an earlier revision whose S2 order
+#      this changes is cleaned again (engine/works.py clean_again_reason: file_order_changed)
+METHOD_REVISION = 4
+NO_WIDTH_REVISION = 3       # the revision from which S2 removes them
+FILE_ORDER_REVISION = 4     # the revision from which S2 takes the file's row order (above)
+ORDER_TIME, ORDER_FILE, ORDER_EXPORT, ORDER_CHAIN = "time", "file rows", "dataset start", "chain"   # order_basis
 STEP_ORDER = ["S0", "S1", "S2", "S3", "S4"]           # + S5a, S5b ... (yield passes)
 PASS_LETTERS = "abcdefghij"
 G_IMPORT, G_SWATH, G_YIELD = "Import and clip (S0-S1)", "Swath widths (S2)", "Dry yield (S5)"
@@ -148,6 +172,17 @@ def filter_order_of(record=None) -> str:
     fallback = LEGACY_FILTER_ORDER if is_record else DEFAULTS["filter_order"]
     o = str(P.get("filter_order") or fallback).strip().lower()
     return o if o in FILTER_ORDERS else fallback
+
+
+def edge_rule_text(tol_m) -> str:
+    """The S1 edge rule in words for a criterion, a table row or the report: at a tolerance above 0 'a point within N
+    cm of the edge counts as inside'; at 0 (SMS) a point on the edge, or outside it by any distance, is clipped. The
+    field of interest is the union of its polygons, so a reading in a gap between two of them is outside too (a
+    tolerance above 0 closes gaps up to twice its width)."""
+    tol = float(tol_m or 0.0)
+    if tol > 0:
+        return f"a point within {100 * tol:g} cm of the edge counts as inside"
+    return "no edge tolerance: a point on the edge or outside it by any distance is clipped"
 
 
 def step_attributes(order: str | None = None) -> dict:
@@ -268,6 +303,18 @@ def pass_column(columns) -> str | None:
         if str(c).strip().strip("_").lower() in PASS_NUM_NAMES:
             return c
     return None
+
+
+def point_import(rec) -> bool:
+    """True when the import record of the file (settings['sms_import'], engine.run.import_as_sms) says it is a point
+    file: family 'point', or a source format of that family (engine/sms_import.format_family: a point export of any
+    software, an Operations Center export). A file without a record (not imported as SMS) or of a raw format is not."""
+    if not isinstance(rec, dict):
+        return False
+    if str(rec.get("family") or "").strip().lower() == "point":
+        return True
+    from oced_clean._engine import sms_import as si
+    return si.format_family(rec.get("fmt")) == "point"
 
 
 def file_blocks(seg, pass_num) -> np.ndarray:
@@ -450,20 +497,77 @@ def round_half_up(v: float, dec: int | None) -> float:
     return math.floor(v * q + 0.5) / q
 
 
-def sigma_limits(values, k: float, floor, dec):
-    """(n, mean, sd, lo, hi) of the finite values: mean +/- k SD (ddof 0), lo floored, both rounded half up to `dec`
-    decimals as the user types them; None when fewer than 2 finite values or SD = 0."""
+# an SD this small next to the mean is the floating-point noise of summing a constant column (14.163 repeated gives an
+# SD of about 1e-15, not 0): such a column has no spread to cut, as when the SD is exactly 0
+SD_ZERO_REL = 1e-9
+NO_LIMIT_FEW, NO_LIMIT_SD0, NO_LIMIT_MEAN_OUTSIDE = "few", "sd0", "mean_outside"
+NO_LIMIT_NOTE = "fewer than 2 values or SD = 0: no limit"
+# the share of a group beyond which rounded limits are taken to cut it because of the rounding, not of its spread
+# (mean +/- 3 SD itself never removes more than 1/9 of a group)
+ROUNDED_MAX_SHARE = 0.5
+
+
+def sigma_limits_why(values, k: float, floor, dec) -> tuple:
+    """((n, mean, sd, lo, hi) or None, why the group gets no limit or None). The limits are mean +/- k SD (ddof 0),
+    lo floored, both rounded half up to `dec` decimals as the user types them. No limit (why):
+    NO_LIMIT_FEW   fewer than 2 finite values;
+    NO_LIMIT_SD0   SD 0, or below SD_ZERO_REL x max(1, |mean|) (the float noise of a constant column);
+    NO_LIMIT_MEAN_OUTSIDE  the rounding to `dec` decimals alone would make the limits cut the bulk of the group: a
+                   constant or near-constant column whose values carry more decimals than the limits (a manual
+                   moisture of 14.163 % gives 14.16-14.16). Judged on mean +/- k SD rounded, before the floor (a
+                   floor the user typed is applied as typed, whatever it removes): the rounded limits do not contain
+                   the group's own mean, or they would remove more than half of its values (ROUNDED_MAX_SHARE; mean
+                   +/- k SD itself never removes more than 1 / k^2 of them). The would-be limits are returned with
+                   it, for the warning that says so."""
     v = np.asarray(values, float)
     v = v[np.isfinite(v)]
     if len(v) < 2:
-        return None
+        return None, NO_LIMIT_FEW
     mu, sd = float(v.mean()), float(v.std(ddof=0))
-    if not sd > 0:
-        return None
+    if not sd > SD_ZERO_REL * max(1.0, abs(mu)):
+        return None, NO_LIMIT_SD0
     lo, hi = mu - k * sd, mu + k * sd
+    r_lo, r_hi = round_half_up(lo, dec), round_half_up(hi, dec)
     if floor is not None:
         lo = max(lo, float(floor))
-    return len(v), mu, sd, round_half_up(lo, dec), round_half_up(hi, dec)
+    lim = (len(v), mu, sd, round_half_up(lo, dec), r_hi)
+    if not r_lo <= mu <= r_hi or float(((v < r_lo) | (v > r_hi)).mean()) > ROUNDED_MAX_SHARE:
+        return lim, NO_LIMIT_MEAN_OUTSIDE
+    return lim, None
+
+
+def sigma_limits(values, k: float, floor, dec):
+    """(n, mean, sd, lo, hi) of the finite values: mean +/- k SD (ddof 0), lo floored, both rounded half up to `dec`
+    decimals as the user types them; None when fewer than 2 finite values, SD = 0 or the rounded limits would not
+    contain the mean (sigma_limits_why)."""
+    lim, no_lim = sigma_limits_why(values, k, floor, dec)
+    return None if no_lim else lim
+
+
+def _cut_by_rounding(lim, dec) -> tuple:
+    """(decimals, the would-be limits as text) of a NO_LIMIT_MEAN_OUTSIDE group."""
+    _n, _mu, _sd, lo, hi = lim
+    d = 2 if dec is None else dec
+    return d, f"{lo:.{d}f}-{hi:.{d}f}"
+
+
+def mean_outside_note(lim, dec) -> str:
+    """The step note of a group whose limits only the rounding makes cut the bulk of it (NO_LIMIT_MEAN_OUTSIDE)."""
+    _n, mu, sd, _lo, _hi = lim
+    d, lims = _cut_by_rounding(lim, dec)
+    return (f"constant or nearly constant (mean {mu:.6g}, SD {sd:.2g}): the limits rounded to {d} decimals "
+            f"({lims}) do not contain the mean or would remove more than half of the readings, so no limit")
+
+
+def mean_outside_warning(fid, label, unit, group, lim, dec) -> str:
+    """The warning of a group whose limits only the rounding makes cut the bulk of it: what the limits would have
+    been and that the group gets no limit on this attribute."""
+    _n, mu, sd, _lo, _hi = lim
+    d, lims = _cut_by_rounding(lim, dec)
+    u = f" {unit}" if unit else ""
+    return (f"SMS 3-sigma: {fid} ({label}), group {group}: the {label} readings are constant or nearly so (mean "
+            f"{mu:.6g}{u}, SD {sd:.2g}); the limits rounded to {d} decimals would be {lims}{u}, which do not contain "
+            f"the mean or would remove more than half of the readings, so this group gets no {label} limit")
 
 
 def _sd(values) -> float:
@@ -523,6 +627,25 @@ def dataset_machines(names):
     return None
 
 
+def no_machine_warning(ds, n_tasks: int, split_logs: bool) -> str:
+    """The warning of a file that does not say which combine logged each reading (group_by 'auto' then takes one
+    group): how many dataset names and logs (record-id restarts) it holds, and that 'task' filters each log, which
+    may be one combine on one day rather than one combine."""
+    n_names = int(ds.nunique()) if ds is not None else 0
+    held = f"{n_names} dataset name{'s' if n_names != 1 else ''}"
+    if split_logs:
+        held += f", {n_tasks} logs (the record id restarts)"
+    verb = "carries" if (n_names == 1 and not split_logs) else "carry"
+    what = (f"no machine column; its {held} {verb} no differing source, serial or VIN" if n_names else
+            "no machine column and no dataset column")
+    several = split_logs or n_names > 1
+    return (f"SMS 3-sigma: this file does not tell the combines apart ({what}), so the mean and SD are taken over "
+            "the whole file as for one combine: if several combines cut the field, they are cleaned as one group. To "
+            "clean per combine, clean the monitor data (it names each combine) or add a machine column"
+            + ("; 'task' filters each " + ("log" if split_logs else "dataset") + " on its own, which may be one "
+               "combine on one day, not one group per combine" if several else ""))
+
+
 def resolve_groups(g, C: dict, P: dict, src_format: str | None, session_keys=None, warnings=None) -> tuple:
     """(group key per record, info). info = {requested, mode (task | machine | field), basis, n_machines,
     machines_basis, n_groups, groups, rule}. session_keys (machine x day) is the task key of decoded John Deere logs,
@@ -551,6 +674,7 @@ def resolve_groups(g, C: dict, P: dict, src_format: str | None, session_keys=Non
     # tasks: the dataset as named (never its sort key, which keeps only the start time), split by the Ops Center
     # record-id restarts (' #log' of the processing key) and by combine when a machine column exists
     fmt = (src_format or "").lower()
+    split_logs = False
     if fmt in ("jd_jdl", "jd_gs3_rcd") and session_keys is not None:
         task_key, tbasis = np.asarray(session_keys, dtype=object), "machine x harvest day (Session)"
     elif ds is not None:
@@ -577,19 +701,19 @@ def resolve_groups(g, C: dict, P: dict, src_format: str | None, session_keys=Non
                        else "one mean and SD for the whole field (one combine)"))
         else:
             # the file does not tell the combines apart: never task by task (one combine that worked several days
-            # would get one filter per day), so one group, and the user is told when there are several tasks
+            # would get one filter per day), so one group, and the user is always told (a merged file of several
+            # combines with one dataset name and one record-id sequence is one task, and nothing else would say it)
             mode = "field"
             rule = (f"combines {mbasis}; {n_tasks} task(s): one mean and SD for the whole file")
-            if n_tasks > 1:
-                warnings.append(f"SMS 3-sigma: this file does not tell the combines apart (no machine column, and the "
-                                f"{n_tasks} dataset names carry no differing source, serial or VIN), so the mean and "
-                                "SD are taken over the whole file as for one combine. If several combines cut the "
-                                "field, add a machine column (or clean the monitor data, which has one), or choose "
-                                "'task' to filter each dataset on its own")
+            warnings.append(no_machine_warning(ds, n_tasks, split_logs))
     else:
         mode = requested
         rule = {"task": "one group per task (set in the settings)", "machine": "one group per combine (set in the "
                 "settings)", "field": "one pooled mean and SD for the whole operation (set in the settings)"}[mode]
+        if mode == "field" and n_machines is not None and n_machines > 1:
+            warnings.append(f"SMS 3-sigma: the {n_machines} combines of this file ({mbasis}) are cleaned as one group "
+                            "(group_by 'field', set in the settings): one mean and SD for all of them, so a combine "
+                            "that reads higher or lower than the others is cut by their limits")
     if mode == "task":
         key, basis = task_key, tbasis
     elif mode == "machine":
@@ -685,7 +809,7 @@ def lateral_bias(x_m, y_m, heading_deg, width_ft, full_tol_ft=0.3, min_pairs=BIA
 
 
 def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log=print, warnings=None, notes=None,
-                src_format=None, session_keys=None) -> dict:
+                src_format=None, session_keys=None, manual=None) -> dict:
     """Run S0-S5 on the processed set g (processing order). arrays: y, moi (or None), spd, width_m, dist_m, hdg
     (pandas Series aligned to g). Returns {alive, why, log (cascade rows), steps (per group and step), grouping, swath
     (arrays + stats), scale, x_new, y_new, clip_mask, in_aoi_sms}."""
@@ -728,9 +852,11 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
     with np.errstate(invalid="ignore"):
         if my is not None:
             bad = bad | (y < my)
-            src0 = str(P.get("min_yield_source") or "SMS import")
-            crit0 += (f", or dry yield below {my:g} bu/ac ({src0 if src0.startswith('the ') else 'the ' + src0} "
-                      "minimum)")
+            src0 = P.get("min_yield_source")
+            crit0 += (f", or dry yield below {my:g} bu/ac ("
+                      + (f"{src0 if str(src0).startswith('the ') else 'the ' + str(src0)} minimum" if src0 else
+                         "sms3sigma.min_yield, the cleaning's own minimum: no import record")
+                      + ")")
         else:
             bad = bad | (y < 0)
             crit0 += (", or a negative dry yield (no minimum yield"
@@ -742,8 +868,7 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
     if P["clip"] and plan is not None:
         tol = float(P["clip_tolerance_m"])
         in_sms = aoi_mod.inside(plan, X, Y, utm, tol)
-        crit1 = (f"logged point outside the field of interest (a point within {100 * tol:g} cm of the edge counts as "
-                 "inside)")
+        crit1 = f"logged point outside the field of interest ({edge_rule_text(tol)})"
         hl = getattr(plan, "headland", None)
         if getattr(plan, "is_plan", False) and (hl is None or not np.asarray(hl, bool).any()):
             # SMS clips to the field boundary; a design of plots only would clip the alleys and the border away
@@ -828,26 +953,55 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                        "changes between log files; on ISOXML task data: the positions the display logs for the "
                        "sections of its header, which SMS takes as they are); swath_bias 'auto' moves the points "
                        "back before the swath step"))
-        # processing order: time when the file has it; an SMS export of GreenStar 4 data has dates only and lists the
-        # logged files in file-name order, so their blocks are put back in time order by position (swath_order auto)
+        # processing order: time when the file has it; a point file without a time per reading in the file's own row
+        # order (SMS holds it as one dataset in the order of its import); an SMS export of GreenStar 4 data has dates
+        # only and lists the logged files in file-name order, so their blocks are put back in time order by position
+        # (swath_order auto); swath_order 'file' = the file's own row order for any file
         order_sw = np.asarray(burn)
         has_time = bool(C.get("time"))
         order_note = "time order across combines" if has_time else "export order (dataset, then record id)"
         ds_names = g[C["dataset"]].astype(str) if C.get("dataset") else None
         is_gs4 = (ds_names.str.contains(GS4_NAME_RE).to_numpy(bool) if ds_names is not None else np.zeros(n, bool))
         mode_o = P["swath_order"]
-        want_chain = mode_o == "chain" or (mode_o == "auto" and not has_time and bool(is_gs4.any()))
+        point = point_import(S.get("sms_import"))
+        if has_time:
+            order_basis, order_reason = ORDER_TIME, "the file has a time per reading"
+        elif point and is_gs4.any():
+            order_basis, order_reason = ORDER_EXPORT, ("an SMS export of GreenStar 4 data without a time per reading "
+                                                       "(no pass number column to put its logged files back in time "
+                                                       "order)")
+        else:
+            order_basis, order_reason = ORDER_EXPORT, ("no time per reading, and not a point file (raw data, or a file "
+                                                       "not imported as SMS)")
+        want_file = mode_o == "file" or (mode_o == "auto" and point and not has_time and not bool(is_gs4.any()))
+        want_chain = not want_file and (mode_o == "chain" or (mode_o == "auto" and not has_time
+                                                              and bool(is_gs4.any())))
+        if want_file:
+            rows_f = g["_row"].to_numpy(np.int64) if "_row" in g else np.arange(n)
+            order_sw = np.argsort(rows_f, kind="stable")
+            order_basis = ORDER_FILE
+            order_reason = ("set by swath_order 'file'" if mode_o == "file" else
+                            "a point file without a time per reading: SMS holds it as one dataset, in the order of "
+                            "its import")
+            order_note = f"the file's own row order, as one block ({order_reason})"
+            if has_time:
+                order_note += "; it replaces the per-record time order"
+                warnings.append("SMS 3-sigma: swath_order 'file' replaces the per-record time order of the swath step "
+                                "with the file's own row order")
         if want_chain:
             pcol = pass_column(g.columns)
             if pcol is None:
                 what = "swath_order 'chain'" if mode_o == "chain" else "re-chaining the GreenStar 4 file blocks"
                 warnings.append(f"SMS 3-sigma: {what} needs a pass number column (Pass_Num); the "
                                 + ("time order" if has_time else "export order") + " is used for the swath step")
+                if mode_o == "chain":
+                    order_reason += "; swath_order 'chain' needs a pass number column (Pass_Num)"
             else:
                 seg = (g["_ds_key"] if "_ds_key" in g else ds_names if ds_names is not None
                        else pd.Series(["all"] * n)).astype(str).to_numpy()
                 pn = pd.to_numeric(g[pcol], errors="coerce").to_numpy(float)
                 order_sw, n_blk, n_mov = chain_order(seg, pn, xs, ys, chain_mask=None if mode_o == "chain" else is_gs4)
+                order_basis = ORDER_CHAIN
                 if mode_o == "chain" and not is_gs4.all():
                     order_note = (f"file blocks (a new block at a Pass_Num decrease) re-chained by position, set by "
                                   f"swath_order 'chain' ({n_blk} blocks, {n_mov} moved)")
@@ -855,11 +1009,14 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                     order_note = (f"GreenStar 4 file blocks put back in time order by position ({n_blk} blocks, {n_mov} "
                                   "moved" + ("; the other datasets in export order" if not is_gs4.all() else "")
                                   + "): the SMS export lists them in file-name order")
+                order_reason = ("set by swath_order 'chain'" if mode_o == "chain" else
+                                "an SMS export of GreenStar 4 data without a time per reading: SMS lists its logged "
+                                "files in file-name order")
                 if has_time:
                     order_note += "; it replaces the per-record time order"
                     warnings.append("SMS 3-sigma: swath_order 'chain' replaces the per-record time order of the swath "
                                     "step with an order rebuilt from the block positions")
-        if not has_time and ds_names is not None:
+        if not want_file and not has_time and ds_names is not None:
             # the datasets in harvest order: by the start time / date in their names (the rows are sorted by name,
             # and GreenStar 4 names sort as text: 1/10 before 1/9)
             ts = ds_names.map(dataset_start).to_numpy(float)
@@ -875,8 +1032,14 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
         if P.get("swath_scope") == "machine" and not each:
             notes.append("SMS 3-sigma: swath_scope 'machine' with one combine (or none told apart): Optimize Swath "
                          "Widths runs over the whole operation")
-        act = alive.copy()
-        rem_all = np.zeros(n, bool)
+        # a reading logged with no swath width (0: no cut, e.g. the header up or every section off) is a rectangle of
+        # no area: nothing of it is left to keep (its kept width is below the module's min_w_ft), so the step removes
+        # it. A point file brings such readings (an import of raw data leaves them out as below the minimum yield);
+        # the step counts of an SMS cleaning of one say that SMS's swath step removes them (not matched reading by
+        # reading). A missing width (no value) is not one: it keeps its logged values
+        no_width = alive & np.isfinite(width_ft) & (width_ft <= 0)
+        act = alive & ~no_width
+        rem_all = no_width.copy()
         clip_again = np.zeros(n, bool)
         for sp in range(int(P.get("swath_passes") or 1)):
             if sp > 0 and in_sms is not None:     # a repeated Clip + Swath chain clips the moved points again
@@ -927,10 +1090,16 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
         if yoff_col and (yoff[surv] != 0).any():
             sw_stats["y_offset_column"] = yoff_col
             sw_stats["n_offset_moved"] = int((surv & (yoff != 0)).sum())
+        if no_width.any():
+            rbr = dict(sw_stats.get("removed_by_reason") or {})
+            rbr[NO_WIDTH_REASON] = int(rbr.get(NO_WIDTH_REASON, 0)) + int(no_width.sum())
+            sw_stats["removed_by_reason"] = rbr
+            sw_stats["n_no_width"] = int(no_width.sum())
         nar = kept & (w_new < width_ft - 1e-6)
         short = kept & (d_new < dist_ft - 1e-6)
         sw_stats.update(n_narrowed=int(nar.sum()), n_removed=int(rem_all.sum()), n_shortened=int(short.sum()),
                         n_dist_cut=int(short.sum()), swath_passes=int(P.get("swath_passes") or 1), order=order_note,
+                        order_basis=order_basis, order_reason=order_reason, order_setting=mode_o,
                         scope=("each combine alone" if each else "the whole operation"),
                         lateral_bias_ft={k: v["bias_ft"] for k, v in biases.items()},
                         lateral_bias=biases, lateral_bias_moved_ft=moved,
@@ -945,11 +1114,17 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                      "narrowed to the uncovered strip"
                      + (" with their per-area values scaled" if P["scale_per_area"] else "")
                      + (f" ({int(P.get('swath_passes') or 1)} passes)" if int(P.get("swath_passes") or 1) > 1 else "")
-                     + ("; each combine against its own ground only" if each else ""),
+                     + ("; each combine against its own ground only" if each else "")
+                     + (f"; {int(no_width.sum()):,} reading(s) logged with no swath width (0) - removed"
+                        if no_width.any() else ""),
                rem_all, extra={"narrowed": int(nar.sum())})
     else:
         record("S2", "Optimize Swath Widths", np.zeros(n, bool), on=False)
     y_map = y * scale
+    # ---- SM readings removed by hand, and the readings kept by hand S3-S5 never cut (engine/clean/manual_edits.py)
+    mkeep = None
+    if manual is not None:
+        alive, mkeep = manual.apply(alive, why, rows, log)
 
     # ---- grouping for the 3-sigma filters
     gkey, ginfo = resolve_groups(g, C, P, src_format, session_keys, warnings=warnings)
@@ -971,17 +1146,22 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
                 sel = alive & (gkey == gname)
                 # speed and moisture cannot be negative: a negative lower limit is typed as 0 (as the SMS logs show
                 # it: 0.00), which keeps the same points
-                lim = sigma_limits(values[sel], k, floor if use_floor else 0.0, dec)
-                if lim is None:
+                lim, no_lim = sigma_limits_why(values[sel], k, floor if use_floor else 0.0, dec)
+                if no_lim:
                     steps.append(dict(group=gname, step=fid, attribute=label, unit=unit, n_before=int(sel.sum()),
                                       mean=None, sd=None, lo=None, hi=None, removed=0, n_after=int(sel.sum()),
                                       sd_after=None, sd_drop_pct=None, no_value=int((~np.isfinite(values[sel])).sum()),
-                                      note="fewer than 2 values or SD = 0: no limit"))
+                                      note=(mean_outside_note(lim, dec) if no_lim == NO_LIMIT_MEAN_OUTSIDE
+                                            else NO_LIMIT_NOTE)))
+                    if no_lim == NO_LIMIT_MEAN_OUTSIDE:
+                        warnings.append(mean_outside_warning(fid, label, unit, gname, lim, dec))
                     continue
                 nn, mu, sd, lo, hi = lim
                 v = values[sel]
                 miss = ~np.isfinite(v)                    # no value: not outside the limits, kept by this filter
                 out_ = ~miss & ~((v >= lo) & (v <= hi))
+                if mkeep is not None:                     # kept by hand: never cut, in the SD after the cut
+                    out_ &= ~mkeep[sel]
                 n_miss += int(miss.sum())
                 idx = np.where(sel)[0][out_]
                 kill[idx] = True
@@ -1025,15 +1205,21 @@ def run_cascade(g, S: dict, C: dict, arrays: dict, plan, utm, burn, aoi_mod, log
             ran, nxt = [], []
             for gname in active_groups:
                 sel = alive & (gkey == gname)
-                lim = sigma_limits(y_map[sel], k, floor, dec)
-                if lim is None:
+                lim, no_lim = sigma_limits_why(y_map[sel], k, floor, dec)
+                if no_lim:
                     steps.append(dict(group=gname, step=fid, attribute="dry yield", unit="bu/ac", n_before=int(sel.sum()),
                                       mean=None, sd=None, lo=None, hi=None, removed=0, n_after=int(sel.sum()),
-                                      sd_after=None, sd_drop_pct=None, note="fewer than 2 values or SD = 0: no limit"))
+                                      sd_after=None, sd_drop_pct=None,
+                                      note=(mean_outside_note(lim, dec) if no_lim == NO_LIMIT_MEAN_OUTSIDE
+                                            else NO_LIMIT_NOTE)))
+                    if no_lim == NO_LIMIT_MEAN_OUTSIDE:
+                        warnings.append(mean_outside_warning(fid, "dry yield", "bu/ac", gname, lim, dec))
                     continue
                 nn, mu, sd, lo, hi = lim
                 v = y_map[sel]
                 out_ = np.isfinite(v) & ~((v >= lo) & (v <= hi))     # S0 already removed the readings without a yield
+                if mkeep is not None:                     # kept by hand: never cut, in the SD after the cut
+                    out_ &= ~mkeep[sel]
                 kill[np.where(sel)[0][out_]] = True
                 sda = _sd(v[~out_])
                 drop = 100 * (1 - sda / sd) if np.isfinite(sda) else None

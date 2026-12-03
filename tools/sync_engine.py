@@ -15,7 +15,14 @@ moves one of them stops the sync with a message instead of producing a silently 
                     method, which this package never runs; the import is made lazy so scikit-image is not needed.
   3. no report      engine/report (the PDF report: reportlab, PyMuPDF, matplotlib) is not copied; a stub module with
                     a do-nothing make_report() takes its place. The figures are switched off at run time by
-                    oced_clean._lean (nothing in the copied files changes for that).
+                    oced_clean._lean (nothing in the copied files changes for that). The one module of engine/report
+                    the cleaning itself imports, limits_shown.py (the limits as text; no plotting library), is copied
+                    as it is.
+
+Modules of OCED that this package does not need and that the copied modules import only inside a function (the app's
+small-area cut and management zones: LAZY_NOT_COPIED below) are not copied; the sync stops when one of them starts to
+be imported at the top of a module, or when a copied module starts to import, anywhere, a module that is neither
+copied nor listed there.
 
 Files are read from the commit itself (git show <ref>:<path>), never from the working tree, so local edits, line-ending
 conversion and untracked files of the checkout cannot reach this package. The manifest
@@ -59,6 +66,8 @@ ENGINE_FILES = [
     "engine/clean/sessions.py",
     "engine/clean/machines.py",
     "engine/clean/applied3s.py",
+    "engine/clean/manual_edits.py",      # readings removed / kept by hand (OCED 0.3.4); yield_clean imports it
+    "engine/report/limits_shown.py",     # the limits as text (OCED 0.4.x); imported by the cleaning, no plotting
     "engine/formats/__init__.py",
     "engine/formats/common.py",
     "engine/formats/detect.py",
@@ -81,11 +90,23 @@ TEST_FILES = {
     "tests/synthetic_isoxml.py": "synthetic_isoxml.py",
     "tests/test_jd_gs3_rcd.py": "gs3_card.py",
     "tests/test_inputs.py": "ops_exports.py",
+    "tests/app_steps.py": "app_steps.py",        # imported by tests/test_inputs.py (plain helpers, no app import)
     "engine/formats/jd_jdl_write.py": "jd_jdl_write.py",
+}
+# modules of OCED's engine that copied modules import only inside a function, on routes this package never runs:
+# dotted name under engine -> what it is. Not copied; the sync checks that every import of them stays inside a
+# function (an import at the top of a module would need them on every run).
+LAZY_NOT_COPIED = {
+    "clean.small_area": "the small-area cut after the cleaning (app step 5, --small-area)",
+    "clean.small_area_figures": "the figures of the small-area cut",
+    "zones": "management zone maps (app step 1 and the replay)",
+    "replay": "the harvest replay of the app",
+    "replay_motion": "the machines' logged motion of the replay",
+    "works": "the app's saved works",
 }
 
 IMPORT_RE = re.compile(r"^([ \t]*(?:from|import)[ \t]+)engine(?=[. \t])", re.M)
-TESTS_IMPORT_RE = re.compile(r"^([ \t]*(?:from|import)[ \t]+)tests\.(synthetic\w*)", re.M)
+TESTS_IMPORT_RE = re.compile(r"^([ \t]*(?:from|import)[ \t]+)tests\.(\w+)", re.M)
 REL_IMPORT_RE = re.compile(r"^([ \t]*from[ \t]+)\.([ \t]+import[ \t]+)", re.M)
 
 # (file, description, old text, new text, exact number of matches)
@@ -165,7 +186,18 @@ def transform(src_path: str, raw: bytes, tests: bool = False) -> tuple[bytes, li
     if n:
         applied.append(f"package name: {n} import line(s) 'engine' -> '{PKG}'")
     if tests:
-        text, n = TESTS_IMPORT_RE.subn(lambda m: m.group(1) + TEST_PKG + "." + m.group(2), text)
+        # an import of another copied test module (tests/<name>.py) -> its copy here; any other stays as it is and
+        # check_test_imports stops the sync
+        copied = {src[len("tests/"):-3]: name[:-3] for src, name in TEST_FILES.items() if src.startswith("tests/")}
+        n = 0
+
+        def _tests(m):
+            nonlocal n
+            if m.group(2) not in copied:
+                return m.group(0)
+            n += 1
+            return m.group(1) + TEST_PKG + "." + copied[m.group(2)]
+        text = TESTS_IMPORT_RE.sub(_tests, text)
         if n:
             applied.append(f"package name: {n} import line(s) 'tests.' -> '{TEST_PKG}.'")
         if src_path.startswith("engine/formats/"):
@@ -219,6 +251,43 @@ def imported_engine_modules(data: bytes) -> set[str]:
             out.update(f"{base}.{a.name}" for a in node.names)
         elif isinstance(node, ast.Import):
             out.update(a.name for a in node.names if a.name.startswith(PKG))
+    return out
+
+
+def engine_imports_by_level(data: bytes) -> tuple[set, set]:
+    """(modules of this package's engine imported at the top level of a copied module (also inside a top-level
+    if / try), modules imported only inside a function), as dotted names, names inside a module included."""
+    top, inner = set(), set()
+
+    def names(node):
+        out = set()
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").startswith(PKG):
+            out.add(node.module)
+            out.update(f"{node.module}.{a.name}" for a in node.names)
+        elif isinstance(node, ast.Import):
+            out.update(a.name for a in node.names if a.name.startswith(PKG))
+        return out
+
+    def walk(node, in_func):
+        for child in ast.iter_child_nodes(node):
+            f = in_func or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+            (inner if in_func else top).update(names(child))
+            walk(child, f)
+    walk(ast.parse(data.decode("utf-8")), False)
+    return top, inner - top
+
+
+def check_test_imports(name: str, data: bytes) -> list[str]:
+    """Imports of OCED's tests package left in a copied test module (a test module that is not copied here)."""
+    out = []
+    for node in ast.walk(ast.parse(data.decode("utf-8"))):
+        mods = []
+        if isinstance(node, ast.ImportFrom) and node.level == 0:
+            mods = [node.module or ""]
+        elif isinstance(node, ast.Import):
+            mods = [a.name for a in node.names]
+        out += [f"{name}:{node.lineno}: imports {m}, a test module of OCED that is not in TEST_FILES" for m in mods
+                if (m == "tests" or m.startswith("tests.")) and not m.startswith(TEST_PKG)]
     return out
 
 
@@ -296,13 +365,23 @@ def sync(oced: str, ref: str, expect_subject: str | None, expect_version: str | 
     # every engine module a copied module imports must be copied too (or be the report stub)
     have = {PKG + "." + r[:-3].replace("/", ".").removesuffix(".__init__") for r in vendored}
     have |= {PKG, PKG + ".report"} | {PKG + ".report." + name[:-3] for name in REPORT_STUBS}
+    lazy = {PKG + "." + k for k in LAZY_NOT_COPIED}
+    lazy_seen = set()
     for rel, data in vendored.items():
-        for mod in imported_engine_modules(data):
+        top, inner = engine_imports_by_level(data)
+        for mod in top | inner:
             if mod in have or not _is_module(mod, listed):
                 continue                     # copied, or a name inside a module (a function, a constant)
             if mod == PKG + ".clean.references":
                 continue                     # optional in OCED too (try / except around its import): not copied
-            probs.append(f"{rel}: imports {mod}, which is not in ENGINE_FILES")
+            if mod in lazy and mod in inner:
+                lazy_seen.add(mod)
+                continue                     # imported inside a function, on a route this package never runs
+            if mod in lazy:
+                probs.append(f"{rel}: imports {mod} at the top of the module: it is no longer imported only when "
+                             "needed; copy it (ENGINE_FILES) or review LAZY_NOT_COPIED")
+            else:
+                probs.append(f"{rel}: imports {mod}, which is not in ENGINE_FILES")
     if probs:
         raise SystemExit("not synced:\n  " + "\n  ".join(sorted(set(probs))))
     # write: the engine folder holds exactly these files
@@ -331,9 +410,12 @@ def sync(oced: str, ref: str, expect_subject: str | None, expect_version: str | 
         + [{"file": "*", "what": f"import lines of the top-level package 'engine' renamed to '{PKG}'"},
            {"file": "report/clean_report.py, report/applied_report.py",
             "what": "stubs: no PDF report (OCED's engine/report is not copied)"}],
-        "not_copied": ["engine/report/* (PDF report)", "engine/works.py (the app's saved works)",
-                       "engine/clean/references.py (literature citations of the report; optional in OCED)",
-                       "engine/formats/*_write.py, native_write.py, isoxml_write.py (monitor-format writers)"],
+        "not_copied": ["engine/report/* except limits_shown.py (PDF report)",
+                       "engine/formats/*_write.py, native_write.py, isoxml_write.py (monitor-format writers)",
+                       "engine/replay_player.html (the replay's page)"]
+        + ["engine/clean/references.py (literature citations of the report; optional in OCED: imported in a try)"]
+        + [f"engine/{k.replace('.', '/')}.py ({w})" for k, w in LAZY_NOT_COPIED.items()],
+        "imported_only_inside_functions_not_copied": sorted(m[len(PKG) + 1:] for m in lazy_seen),
         "files": files,
     }
     with open(MANIFEST, "w", encoding="utf-8", newline="\n") as f:
@@ -345,7 +427,7 @@ def sync(oced: str, ref: str, expect_subject: str | None, expect_version: str | 
     for src, name in TEST_FILES.items():
         raw = git(oced, "show", f"{commit}:{src}")
         data, applied = transform(src, raw, tests=True)
-        bad = check_imports(name, data)
+        bad = check_imports(name, data) + check_test_imports(name, data)
         # a generator may import the copied engine, never an engine module that is not copied
         bad += [f"{name}: imports {mod}, which is not copied into the package" for mod in imported_engine_modules(data)
                 if mod not in have and _is_module(mod, listed)]

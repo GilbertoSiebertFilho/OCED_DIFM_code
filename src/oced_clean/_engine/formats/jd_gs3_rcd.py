@@ -52,10 +52,19 @@ reading)
             with it more than MOISTURE_DELAY_S - 1 = 17.0 s after it, and no record is matched across a pause.
             On an unbroken log this is the record 14 s later; after a pause SMS takes the record 13 or 14 s later,
             and this rule gives the one SMS takes.
-  moisture  logged 4 s after the record that gives the mass (18 s after the position): the first record at least
-            3.5 s later, and 0 % when that record is 5.5 s or more later, i.e. when the log paused in between (SMS
-            keeps such a reading with 0 %: the area-weighted moisture SMS shows is met with them and is too high
-            without). Equal to the SMS value on nearly every point.
+  moisture  logged 18 s after the position, or 4 s after the record that gives the mass when that is earlier (a
+            record taken 13 s after the position): the record nearest to that time, less than 1 s from it, and
+            each record to one reading at most, the readings in time order. This holds across a pause of the log:
+            a reading at the end of a run that took no grain record still gets the moisture logged 18 s after it
+            (in SMS such readings keep their moisture and 0 kg). 0 % when there is no such record, or when the
+            nearest one is the record without values a GreenStar 3 logs when it stops logging (SMS keeps such a
+            reading with 0 %: the area-weighted moisture SMS shows is met with them and is too high without).
+            Measured on SMS point exports of GreenStar 3 cards: equal to the SMS value on nearly every point, and
+            the readings SMS holds with a moisture that the earlier rule of this reader set to 0 % (first record
+            at least 3.5 s after the grain record, 0 % when 5.5 s or more) now have SMS's value.
+            OPEN ITEM: for the last readings before a SHORT stop of the log, SMS sometimes gives the first record
+            after the stop to the later of two readings; the rule here gives it to the earlier one (readings in
+            time order). The rule is not tuned to those cases.
   carried   SMS loses no grain: its total wet mass is the sum of every record of the card (less the grain of the
             readings its minimum yield removes). The grain of a record
             taken by a position that is not harvesting, or passed over because it came too early for the position
@@ -730,11 +739,14 @@ def sms_align(t_ms, mass, moisture, harvest, flow_delay_s: float = FLOW_DELAY_S,
         matched across a pause;
       * the records are taken one to one in time order. Every record is a position, harvesting or not. The record
         k can be taken by the position p when it was logged more than flow_delay - 1 s after it AND the moisture
-        that goes with it more than moisture_delay - 1 s after it; a record that is too early for the position
-        waiting is passed over, and a position takes nothing when the next record is flow_delay + 1 s or more later;
-      * the moisture of the record k is the one logged moisture_delay - flow_delay = 4 s after it: the first record
-        with a moisture at least 3.5 s later, and 0 % when that record is 5.5 s or more later (a pause in between);
-        a reading that took no record has 0 kg and 0 %.
+        that goes with it (here: the first record with a moisture at least moisture_delay - flow_delay - 0.5 s after
+        it) more than moisture_delay - 1 s after it; a record that is too early for the position waiting is passed
+        over, and a position takes nothing when the next record is flow_delay + 1 s or more later; a reading that
+        took no record has 0 kg;
+      * the moisture of a reading (_moisture_one_to_one): the record nearest to moisture_delay after the position,
+        or to moisture_delay - flow_delay after the record it took when that is earlier, less than 1 s from it,
+        each record to one reading at most, also across a pause; 0 % when there is none or the nearest record
+        carries no moisture (the record logged when the log stops).
     Grain of the records no reading took (pending "redistribute": SMS loses none of it; "drop": left out):
       * each reading receives 1 - PENDING_KEEP of the grain pending and the rest moves on to the next reading (in
         SMS the surplus over the matched record falls by 0.68645 from one reading to the next); what is still
@@ -752,8 +764,8 @@ def sms_align(t_ms, mass, moisture, harvest, flow_delay_s: float = FLOW_DELAY_S,
     harvest = np.asarray(harvest, bool)
     n = len(t)
     out = {"wet_kg": np.full(n, np.nan), "moisture_pct": np.full(n, np.nan), "kg_logged": float(np.nansum(x)),
-           "n_no_record": 0, "n_no_moisture": 0, "n_not_harvesting": 0, "kg_not_harvesting": 0.0, "n_too_early": 0,
-           "kg_too_early": 0.0, "kg_carried": 0.0}
+           "n_no_record": 0, "n_no_moisture": 0, "n_zero_moisture": 0, "n_not_harvesting": 0, "kg_not_harvesting": 0.0,
+           "n_too_early": 0, "kg_too_early": 0.0, "kg_carried": 0.0}
     if pending not in ("redistribute", "drop"):
         raise ValueError(f"pending must be 'redistribute' or 'drop', not {pending!r}")
     if not n:
@@ -774,7 +786,6 @@ def sms_align(t_ms, mass, moisture, harvest, flow_delay_s: float = FLOW_DELAY_S,
     else:
         q = np.full(len(sens), -1, np.int64)
     tq = np.where(q >= 0, t[np.maximum(q, 0)], far)                 # time of the moisture that goes with each record
-    rec_moist = np.where((q >= 0) & (tq - t[sens] < lag + ivl + ivl // 2), m[np.maximum(q, 0)], 0.0)
 
     # ---- one-to-one matching in time order (plain Python integers: one pass over the records)
     take = np.full(n, -1, np.int64)                                 # index into sens of the record each position took
@@ -793,10 +804,11 @@ def sms_align(t_ms, mass, moisture, harvest, flow_delay_s: float = FLOW_DELAY_S,
     got = take >= 0
     rec_of = sens[np.maximum(take, 0)] if len(sens) else np.zeros(n, np.int64)     # record each position took
     wet = np.where(got, x[rec_of], 0.0) if len(sens) else np.zeros(n)
-    moist = np.where(got, rec_moist[np.maximum(take, 0)], 0.0) if len(sens) else np.zeros(n)
+    moist = _moisture_one_to_one(t, m, np.where(got, t[rec_of], -1), md, lag, tol)
     hp = np.flatnonzero(harvest)
     out["n_no_record"] = int((harvest & ~got).sum())
     out["n_no_moisture"] = int((harvest & got & (moist == 0.0)).sum())
+    out["n_zero_moisture"] = int((harvest & (moist == 0.0)).sum())   # every reading left at 0 %, with a record or not
     not_harv = np.flatnonzero(got & ~harvest & (wet > 0))           # positions that took grain without harvesting
     early = sens[~taken]                                            # records passed over ...
     early = early[x[early] > 0]                                     # ... that carry grain
@@ -832,6 +844,32 @@ def sms_align(t_ms, mass, moisture, harvest, flow_delay_s: float = FLOW_DELAY_S,
         out["kg_carried"] = float(carried.sum())
     out["wet_kg"][hp] = wet_h
     out["moisture_pct"][hp] = moist[hp]
+    return out
+
+
+def _moisture_one_to_one(t, m, t_mass, md: int, lag: int, tol: int) -> np.ndarray:
+    """Moisture (%) of every position of ONE machine, each moisture record given to one position at most.
+
+    t (ms, ascending): every record, harvesting or not; m (%, NaN = the record has none); t_mass: time of the grain
+    record each position took (-1 = none). The positions take their record in time order: the record not yet taken
+    nearest to the time the moisture of the position was logged (the earlier one on a tie), when it is less than tol
+    from that time. That time is md after the position, or lag after its grain record when that is earlier (a grain
+    record taken less than md - lag after the position). A pause of the log in between does not matter. When the
+    record found carries no moisture (the record a GreenStar 3 logs when it stops logging) or there is none, the
+    position gets 0 %."""
+    out = np.zeros(len(t))
+    has = np.isfinite(m)
+    taken = np.zeros(len(t), bool)
+    for p, (tp, tk) in enumerate(zip(t.tolist(), np.asarray(t_mass, np.int64).tolist())):
+        e = tp + md if tk < 0 else min(tk + lag, tp + md)
+        best, best_d = -1, tol
+        for jj in range(int(np.searchsorted(t, e - tol, side="right")), int(np.searchsorted(t, e + tol, side="left"))):
+            d = abs(int(t[jj]) - e)
+            if not taken[jj] and d < best_d:
+                best, best_d = jj, d
+        if best >= 0 and has[best]:
+            out[p] = m[best]
+            taken[best] = True
     return out
 
 
@@ -1011,7 +1049,8 @@ def decode(root: str, unit_ids, opts: C.DecodeOptions | None = None, log=print,
     out = pd.DataFrame({
         "Field": K.field.to_numpy(),
         "Dataset": [C.dataset_name(l, s) for l, s in zip(K.load, ds_start)],
-        "Product": np.where(K.unit.isin(replaced).to_numpy(), K.unit.map(crop_by_unit).astype(str).to_numpy(),
+        "Product": np.where(K.unit.isin(replaced).to_numpy(),
+                            K.unit.map({u: C.product_name(c) for u, c in crop_by_unit.items()}).astype(str).to_numpy(),
                             np.where(K.variety.astype(str).str.len() > 0, K.variety, K.crop)),
         "Obj__Id": 0,
         "Time": tloc.dt.strftime("%Y-%m-%d %H:%M:%S.") + ((tloc.dt.microsecond // 100000).astype(str)),
@@ -1061,10 +1100,14 @@ def decode(root: str, unit_ids, opts: C.DecodeOptions | None = None, log=print,
     if alignment == "sms":
         lost = 100.0 * (aligned["kg_logged"] - float(np.nansum(K.wet_al.to_numpy()))) / max(aligned["kg_logged"], 1e-9)
         aligned["pct_of_logged_mass_not_on_a_reading"] = round(lost, 4)
-        if aligned["n_no_moisture"] + aligned["n_no_record"]:
-            warnings.append(f"{aligned['n_no_moisture']} readings have no moisture record {md - fd:g} s after their "
-                            f"grain record and {aligned['n_no_record']} have no grain record {fd:g} s later (the log "
-                            "paused): they are kept with 0 % / 0 kg, as SMS keeps them")
+        if aligned["n_no_record"]:
+            warnings.append(f"{aligned['n_no_record']} readings have no grain record {fd:g} s later (the log paused): "
+                            "they are kept with no grain of their own (only grain carried from records no reading "
+                            f"took, if any) and with the moisture logged {md:g} s after them when there is one")
+        if aligned["n_zero_moisture"]:
+            warnings.append(f"{aligned['n_zero_moisture']} readings are left at 0 % moisture (no moisture record near "
+                            "the time their moisture was logged, or the record without values logged when the log "
+                            "stops), as SMS keeps them")
         mass_txt = (f"sms_align: the record logged {fd:g} s after the position (one-to-one matching in time order, "
                     f"more than {fd - MATCH_TOL_S:g} s later and its moisture more than {md - MATCH_TOL_S:g} s later); "
                     f"the grain of the {aligned['n_not_harvesting'] + aligned['n_too_early']} records no reading took "

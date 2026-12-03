@@ -61,13 +61,23 @@ def test_clip_removes_the_readings_outside_the_boundary(field, field_run):
     assert clean.crs.to_epsg() == 4326
 
 
-def test_import_as_sms_leaves_out_the_readings_below_the_minimum(field, field_run):
+def test_a_point_export_is_imported_as_smss_generic_import(field, field_run):
+    """SMS's generic import of a point file keeps every reading: no minimum, no maximum (OCED 0.3.1 and later)."""
     P = field_run.summary["import"]
-    assert P["values"]["min_yield"] == 5.0 and P["values"]["expand_dry_moisture"] is False
+    assert P["values"]["min_yield"] == 0.0 and P["values"]["max_yield"] is None
+    assert P["values"]["expand_dry_moisture"] is False
+    assert P["readings_in"] == P["readings_imported"] == field["n"] and P["left_out"] == {}
+    assert P["manual"]["use_manual_swath"] is False and P["manual"]["start_delay_s"] == 0.0
+
+
+def test_import_as_sms_leaves_out_the_readings_below_the_minimum(field, tmp_path):
+    r = oced_clean.clean_yield([field["shp"]], field["boundary"], str(tmp_path / "run"), min_yield=5.0, log=quiet)
+    P = r.summary["import"]
+    assert P["values"]["min_yield"] == 5.0
     assert P["readings_in"] == field["n"]
     assert P["readings_in"] - P["readings_imported"] == sum(P["left_out"].values()) > 0
-    clean = helpers.table(field_run.clean_shp)
-    assert clean[field_run.yield_column].min() >= 5.0
+    clean = helpers.table(r.clean_shp)
+    assert clean[r.yield_column].min() >= 5.0
 
 
 def test_clean_file_keeps_the_export_columns_and_names_what_is_what(field, field_run):

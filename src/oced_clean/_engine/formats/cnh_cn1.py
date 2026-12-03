@@ -53,11 +53,21 @@ the export):
     j = floor(hA / 1000)                           the curve segment: the one of the RAW count, not of u
     x = curve[j] + (u - j) * (curve[j+1] - curve[j])    the task's .tsh curve, 11 points at 0, 1, ..., 10
     flow (lb/s) = (x - 1000) / 100                 negative values (below the curve's zero, empty machine) are set to 0
+    hA = 65535 (0xFFFF, the uint16 maximum)        no flow value: flow 0 (SMS, see below), the reading is kept
 Only two combinations of (raw step, coefficient, reference moisture) are identifiable; with the raw step at 1000
 counts the fitted coefficient equals the one stored in the task (75 -> 0.0075) and the reference moisture is 14.0 %.
 Reading u on the segment of u itself (the first version of this decoder) differs where the raw count and the
 compensated count lie on either side of a curve point. The second 11-point array of the .ycc is NOT used. Across crops
 the formula is checked against the display's own task totals (.tsh @96, one logging period per record).
+A raw count of 65535 (0xFFFF) is the "no value" of the uint16 channel, not a flow: it was seen on a few records at the
+end of a pass, between counts of 0 and far above every flow count of the card; read through the curve (extended
+linearly) it would be many times the largest flow of the card, thousands of bu/ac. SMS gives such a reading no grain:
+the total of the readings that SMS's Adjust Yield starts from equals the decoded total without the grain of those
+readings (on cards without such counts the two totals agree as they are), and the display's own calibration bins
+(.tsh) hold no second in the curve segment of such a count. So its flow is 0 (counted in the pre-step, with a
+warning). Whether SMS keeps the record as a point of zero flow or leaves it out cannot be told from SMS's exports
+(read with a minimum yield above 0, or after the 3-sigma filters, they hold no point of zero flow); it is kept here as
+a reading of zero flow, as the counts of 0 around it.
 
 Which curve: each task carries the curve stored in its .tsh (what the display and SMS use; option
 ``calibration="task"``, the default). When the operator recalibrates, only the tasks used as calibration loads are
@@ -135,7 +145,8 @@ import numpy as np
 import pandas as pd
 
 from oced_clean._engine.formats.common import (DecodeOptions, Probe, Unit, FT_PER_M, MPH_PER_MS, SQFT_PER_AC, LB_PER_KG,
-                                   dataset_name, summarize, yield_columns, check_standard, shrink_factor)
+                                   dataset_name, summarize, yield_columns, check_standard, shrink_factor,
+                                   product_name)
 
 FORMAT_ID = "cnh_cn1"
 LABEL = "Case IH / New Holland AFS Pro 700 card (.cn1)"
@@ -152,6 +163,7 @@ NO_FIX = -2147483647                               # 0x80000001: position offset
 RAW_STEP = 1000.0                                  # raw counts per curve index
 FLOW_ZERO = 1000.0                                 # curve value of zero flow
 FLOW_SCALE_LB_S = 0.01                             # lb/s per curve unit
+FLOW_NA = 0xFFFF                                   # raw count with no flow value (uint16 maximum): flow 0
 MOIST_REF = 14.0                                   # reference moisture of the compensation, %
 DISPLAY_TOL = 0.02                                 # warn when decoded mass / display total differs by more
 CURVE_TOL = 0.01                                   # warn when the latest calibration changes a task's mass by more
@@ -580,8 +592,9 @@ def flow_lb_s(hA, moisture_pct, curve, comp):
     on that segment's line, also when the compensation carries it past the segment's end (SMS's rule).
     The curve is extended linearly from its last defined segment (curve_last_point): above point 10 for a full curve
     and above point 1 for a single-point calibration, whose unset points would otherwise fold the flow back
-    to zero above u = 1 (the decoded mass would then fall well under the display's totals). Returns (flow,
-    n_negative): values below the curve's zero are set to 0 and counted."""
+    to zero above u = 1 (the decoded mass would then fall well under the display's totals). A raw count of
+    FLOW_NA (65535, no value) has flow 0 (see the module docstring). Returns (flow, n_negative): values below the
+    curve's zero are set to 0 and counted (the counts of FLOW_NA are not in n_negative: count_no_value)."""
     hA = np.asarray(hA, float)
     u = hA / RAW_STEP * (1.0 + comp / 1e4 * (MOIST_REF - np.asarray(moisture_pct, float)))
     last = curve_last_point(curve)
@@ -590,8 +603,14 @@ def flow_lb_s(hA, moisture_pct, curve, comp):
     i = np.clip(np.floor(hA / RAW_STEP).astype(np.int64), 0, last - 1)
     x = curve[i] + (u - i) * (curve[i + 1] - curve[i])
     f = (x - FLOW_ZERO) * FLOW_SCALE_LB_S
-    neg = f < 0
-    return np.where(neg, 0.0, f), int(neg.sum())
+    na = hA == FLOW_NA
+    neg = (f < 0) & ~na
+    return np.where(neg | na, 0.0, f), int(neg.sum())
+
+
+def count_no_value(hA):
+    """Number of raw flow counts that hold no value (FLOW_NA): flow_lb_s gives them flow 0."""
+    return int((np.asarray(hA, float) == FLOW_NA).sum())
 
 
 def bins_wet_lb(seconds, counts, moisture_pct, curve, comp):
@@ -873,6 +892,11 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
         fl, n_neg = flow_lb_s(g.hA.values, M, curve, comp)
         if n_neg:
             bump("(kept) flow below the curve zero -> 0 lb/s", n_neg)
+        n_na = count_no_value(g.hA.values)
+        if n_na:
+            bump("(kept) flow count 65535 (no value) -> 0 lb/s", n_na)
+            warnings.append(f"{r['task']}: {n_na} reading(s) carry the raw flow count 65535 (0xFFFF, no value): read "
+                            "as no flow (0 lb/s), as SMS gives them no grain")
         speed = g.dist_mm.values / 1000.0 / g.dt_byte.values                    # m/s
         if time_basis == "sms":
             dur = g.dt_byte.values.astype(float)
@@ -898,7 +922,7 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
             else:
                 tloc = tloc + pd.to_timedelta(opts.tz_offset_h - off, unit="h")
         frames.append(pd.DataFrame({
-            "Field": r["field"], "Product": crop if override else r["product"],
+            "Field": r["field"], "Product": product_name(crop) if override else r["product"],
             "Dataset": dataset_name(r["task"], r["start"] if not pd.isna(r["start"]) else g.disp_time.min()),
             "Obj__Id": np.arange(1, len(g) + 1), "Time": tloc.dt.strftime("%Y-%m-%d %H:%M:%S.0").values,
             "Duration_s": dur, "Elevation_": g.alt_m.values * FT_PER_M, "Speed_mph_": speed * MPH_PER_MS,
@@ -989,7 +1013,8 @@ def decode(root, unit_ids, opts: DecodeOptions | None = None, log=print, calibra
             "mass_channel": ".tlh[1:3] raw mass-flow count hA (wet grain), with grain moisture .tlh[5]/10 %",
             "formula": "flow_lb_s = (curve(u) - 1000) / 100, u = hA/1000 * (1 + c*(14.0 - M)), curve = 11 points at "
                        "0..10, the segment chosen by the raw count hA/1000 (linear beyond the last defined point: 10, "
-                       "or 1 for a single-point calibration), c = moisture compensation / 10000",
+                       "or 1 for a single-point calibration), c = moisture compensation / 10000; a raw count of "
+                       "65535 (0xFFFF) holds no value: flow 0",
             "curve_source": calibration,
             "record_time": time_basis,
             "interval": ("one reading = the time (.tlo[1]) and the distance (.tlo[2:4]) logged for its record, as the "

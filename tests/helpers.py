@@ -35,6 +35,20 @@ def write_box(path: str, lon0: float, lat0: float, west_m: float, east_m: float,
     return path
 
 
+def write_polygon(path: str, lon0: float, lat0: float, ring_m) -> str:
+    """A one-polygon boundary (GeoJSON, WGS 84) whose ring is given as (east, north) metres from (lon0, lat0)."""
+    mx = M_PER_DEG_LAT * math.cos(math.radians(lat0))
+    ring = [[lon0 + x / mx, lat0 + y / M_PER_DEG_LAT] for x, y in ring_m]
+    if ring[0] != ring[-1]:
+        ring.append(ring[0])
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"name": "Synthetic boundary"},
+             "geometry": {"type": "Polygon", "coordinates": [ring]}}]}, f)
+    return path
+
+
 def box_around_points(path: str, shp: str, margin_m: float = 30.0, cut_east_m: float = 0.0) -> str:
     """A rectangular boundary around the points of a shapefile, margin_m outside them; cut_east_m > 0 puts the east
     edge that far INSIDE the points instead, so the clip has readings to remove."""
