@@ -21,6 +21,11 @@ The route is OCED's own, with OCED's engine (oced_clean/_engine, copied unchange
 Two adjustments can follow the cleaning, both OCED's and both off unless asked for: the combine factor (several
 combines) and the level of the grower's weight. They decide which yield the shapefile for DIFM carries (difm_yield).
 
+What the grower gives is optional, every piece of it: the weight of the field (grower_weight, with its unit), the
+moisture of the weighed grain (weight_moisture) and the grower's bushel weight (grower_bushel_weight). The bushel
+weight and the dry moisture the map itself is computed with are values of the import (weight_to_volume,
+dry_moisture). With none of them the run is the SMS 3-sigma sequence on the values SMS gives the source.
+
 clean_yield() below is the sequence of OCED's command line (engine.run._cli) without its options for other things
 (another cleaning method, planter and sprayer files). tests/test_parity.py runs both on the same synthetic inputs
 and compares the clean shapefiles byte for byte.
@@ -165,11 +170,12 @@ def _number(value, name: str, low: float = 0.0, high: float | None = None) -> fl
     return v
 
 
-def _adjustments(grower_weight, weight_unit, weight_basis, weight_moisture, weight_area_ac, combine_factor,
-                 reference_combine, difm_yield) -> tuple:
+def _adjustments(grower_weight, weight_unit, weight_basis, weight_moisture, weight_area_ac, grower_bushel_weight,
+                 combine_factor, reference_combine, difm_yield) -> tuple:
     """(the engine's scale_ticket setting or None, the engine's machines setting) from the options of clean_yield,
     checked before any file is read. Both are the settings OCED's own command line builds from its --scale-ticket ...
-    and --factor-method / --reference-machine options."""
+    and --factor-method / --reference-machine options; the grower's bushel weight is the ticket's test_weight_lb_bu,
+    which the OCED app sets from its "Bushel weight (lb/bu)" box."""
     if difm_yield is not None and difm_yield not in DIFM_YIELDS:
         raise CleaningError(f"difm_yield must be one of {', '.join(DIFM_YIELDS)} (or None), not {difm_yield!r}")
     method = None
@@ -190,8 +196,10 @@ def _adjustments(grower_weight, weight_unit, weight_basis, weight_moisture, weig
             machines["reference"] = str(reference_combine)
     ticket = None
     if grower_weight is None:
-        if weight_moisture is not None or weight_area_ac is not None:
-            raise CleaningError("weight_moisture and weight_area_ac describe the grower's weight: give grower_weight too")
+        if weight_moisture is not None or weight_area_ac is not None or grower_bushel_weight is not None:
+            raise CleaningError("weight_moisture, weight_area_ac and grower_bushel_weight describe the grower's weight: "
+                                "give grower_weight too (without a weight, the bushel weight and the dry moisture of "
+                                "the map itself are weight_to_volume and dry_moisture)")
     else:
         if weight_unit not in WEIGHT_UNITS:
             raise CleaningError(f"weight_unit must be one of {', '.join(WEIGHT_UNITS)}, not {weight_unit!r}")
@@ -211,6 +219,8 @@ def _adjustments(grower_weight, weight_unit, weight_basis, weight_moisture, weig
                                                                                high=100.0)),
                   "note": None,
                   "area_ac": None if weight_area_ac is None else _number(weight_area_ac, "weight_area_ac")}
+        if grower_bushel_weight is not None:             # the grower's own bushel: what a bushel of the ticket weighs
+            ticket["test_weight_lb_bu"] = _number(grower_bushel_weight, "grower_bushel_weight", high=1000.0)
     if difm_yield == "adjusted" and ticket is None and not method:
         raise CleaningError("difm_yield='adjusted' needs an adjustment: give the grower's weight (grower_weight) and / "
                             "or switch the combine factor on (combine_factor)")
@@ -279,6 +289,7 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
                 start_delay: float | None = None, stop_delay: float | None = None, flow_shift: float | None = None,
                 grower_weight: float | None = None, weight_unit: str = "lb", weight_basis: str | None = None,
                 weight_moisture: float | None = None, weight_area_ac: float | None = None,
+                grower_bushel_weight: float | None = None,
                 combine_factor: bool | str = False, reference_combine: str | None = None,
                 difm_yield: str | None = None, tag: str | None = None, cleanup: bool = False,
                 log=None) -> CleanResult:
@@ -327,12 +338,24 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
     readings kept and the monitor's columns are the same with or without them; they add a column to the full clean
     file and decide which yield the shapefile for DIFM carries:
     grower_weight     the weight the grower got for the field (the scale ticket), in weight_unit: the map is leveled
-                      to it (level factor = the weight / the monitor's total; column Yld_Level).
+                      to it (level factor = the weight / the monitor's total over every reading in the boundary,
+                      compared as a mass; column Yld_Level). None = no weight: nothing is leveled.
     weight_unit       lb (default), kg, t (metric tonne), bu, or bu/ac (the grower's yield per acre).
     weight_basis      "dry" (the weight is already at the dry moisture) or "wet" (the scale weighed the grain as
                       harvested). None (default) = OCED's default: wet when weight_moisture is given, else dry.
-    weight_moisture   %, the moisture of the weighed grain when the ticket gives it (wet basis only).
+    weight_moisture   %, the moisture of the weighed grain when the ticket gives it (wet basis only): the weight is
+                      brought to the dry moisture of the import (x (100 - moisture) / (100 - dry moisture); grain
+                      drier than the dry moisture stays as weighed) and compared with the monitor's dry total. None =
+                      not known: a dry-basis weight is taken as it is, a wet-basis one is compared with the monitor's
+                      wet total.
     weight_area_ac    with bu/ac: the acres the grower's yield is over (default: the boundary's area).
+    grower_bushel_weight  lb/bu: what a bushel of the grower weighs (a grain analysis, an elevator's test weight),
+                      when it is known. A weight in bu or bu/ac is then bushels of that weight and is converted
+                      through its mass (bu x this weight / the bushel weight of the file) before it is compared.
+                      Leave it out for trade bushels (a weight divided by the standard bushel): they are compared as
+                      given. A weight in lb, kg or t is a mass and is compared as a mass whatever the bushel: the
+                      value then changes no number, and the summary reports the weight in that bushel. It never
+                      changes the bushel of the map: that one is weight_to_volume, above.
     combine_factor    several combines: True (or "auto") computes OCED's combine factor where the combines met on
                       interleaved or mixed passes and applies it where it is proven (column Yld_Harm); "cells",
                       "track", "point" or "machine" choose the method. False = no factor.
@@ -355,7 +378,7 @@ def clean_yield(inputs, boundary, out_dir, *, boundary_feature=None, candidate: 
     if group_by is not None and group_by not in GROUP_MODES:
         raise CleaningError(f"group_by must be one of {', '.join(GROUP_MODES)} (or None), not {group_by!r}")
     ticket, machines = _adjustments(grower_weight, weight_unit, weight_basis, weight_moisture, weight_area_ac,
-                                    combine_factor, reference_combine, difm_yield)
+                                    grower_bushel_weight, combine_factor, reference_combine, difm_yield)
     # the import as SMS: the values given (checked here, before anything is read or written)
     imp_set = {"on": True}
     for key, value in (("product", product), ("test_weight_lb_bu", weight_to_volume),

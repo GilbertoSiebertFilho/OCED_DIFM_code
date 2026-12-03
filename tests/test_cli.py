@@ -65,6 +65,24 @@ def test_grower_weight_and_the_yield_for_difm(field, field_run, tmp_path, capsys
     assert "_sms3s_clean_DIFM.zip" in out and "monitor yield (Yld_Vol_Dr of the clean file)" in out
 
 
+def test_growers_values_on_the_command_line(field, tmp_path, capsys):
+    """Made-up bushels at a made-up moisture and bushel weight, and a made-up bushel weight and dry moisture for the
+    map: every one reaches the run."""
+    rc = cli.main(["clean", field["shp"], "--boundary", field["boundary"], "--out", str(tmp_path / "run"), "--quiet",
+                   "--json", "--weight-to-volume", "62", "--dry-moisture", "13", "--grower-weight", "1900",
+                   "--weight-unit", "bu", "--weight-moisture", "15", "--grower-bushel-weight", "63"])
+    d = json.loads(capsys.readouterr().out)
+    P, W = d["summary"]["import"]["values"], d["summary"]["adjustment"]["grower_weight"]
+    assert rc == 0 and (P["test_weight_lb_bu"], P["dry_moisture_pct"]) == (62.0, 13.0)
+    assert (W["value"], W["unit"], W["basis"], W["moisture_pct"], W["growers_bushel_lb"]) == (1900.0, "bu", "wet", 15.0,
+                                                                                           63.0)
+    assert W["growers_bushels_converted"] is True and d["difm_yield"] == "adjusted"
+    rc = cli.main(["clean", field["shp"], "--boundary", field["boundary"], "--out", str(tmp_path / "no"), "--json",
+                   "--grower-bushel-weight", "63"])
+    cap = capsys.readouterr()
+    assert rc == 2 and "give grower_weight too" in json.loads(cap.out)["error"]
+
+
 def test_adjustment_options_are_checked(field, tmp_path, capsys):
     rc = cli.main(["clean", field["shp"], "--boundary", field["boundary"], "--out", str(tmp_path / "run"), "--json",
                    "--difm-yield", "adjusted"])

@@ -30,8 +30,8 @@ the git-ignored folder local/):
 Optional keys of a case, each passed to both programs: boundary_feature, candidate, units ("all" or a list of ids),
 field, year, allow_mixed, product, weight_to_volume, dry_moisture, min_yield, max_yield, expand_dry_moisture,
 manual_swath, manual_moisture, start_delay, stop_delay, flow_shift, group_by, grower_weight, weight_unit,
-weight_basis, weight_moisture, weight_area_ac, combine_factor (true or a method), reference_combine, difm_yield, tag.
-"boundary": null runs both without a boundary.
+weight_basis, weight_moisture, weight_area_ac, grower_bushel_weight, combine_factor (true or a method),
+reference_combine, difm_yield, tag. "boundary": null runs both without a boundary.
 """
 from __future__ import annotations
 
@@ -76,6 +76,8 @@ OPTIONS = {
 }
 FLAGS = {"allow_mixed": ("--allow-mixed", "--allow-mixed"),
          "expand_dry_moisture": ("--expand-dry-moisture", "--expand-dry-moisture")}
+# the grower's weight of a case; with a grower's bushel weight OCED takes all of it from its settings file
+TICKET_KEYS = ("grower_weight", "weight_unit", "weight_basis", "weight_moisture", "weight_area_ac")
 
 
 def sha(path: str) -> str:
@@ -99,9 +101,10 @@ def values(case: dict, which: int, folder: str | None = None) -> list:
     """The options of a case for OCED's command line (which 0; folder: where its settings file goes) or for
     oced-clean (which 1)."""
     out = []
+    bushel = case.get("grower_bushel_weight")
     for key, names in OPTIONS.items():
         v = case.get(key)
-        if v is None:
+        if v is None or (which == 0 and bushel is not None and key in TICKET_KEYS):
             continue
         if isinstance(v, (list, tuple)):
             v = ",".join(str(x) for x in v)
@@ -109,18 +112,34 @@ def values(case: dict, which: int, folder: str | None = None) -> list:
     for key, names in FLAGS.items():
         if case.get(key):
             out.append(names[which])
+    settings = {}                                        # what OCED's command line takes from its settings file
     cf = case.get("combine_factor")
     if cf:
         method = "auto" if cf is True else str(cf)
         if which == 0:
             # OCED's command line switches the factor on through its settings file (with --method sms3sigma it is
             # off by default), the method with --factor-method
-            on = os.path.join(folder, "combine_factor_on.json")
-            with open(on, "w", encoding="utf-8") as f:
-                json.dump({"machines": {"harmonise": True}}, f)
-            out += ["--settings", on, "--factor-method", method]
+            settings["machines"] = {"harmonise": True}
+            out += ["--factor-method", method]
         else:
             out += ["--combine-factor", method]
+    if bushel is not None:
+        if which == 0:
+            # the grower's bushel weight is a key of the ticket, which OCED's command line has no option for: the
+            # whole ticket goes in the settings file, as the OCED app builds it (basis: OCED's default when not given)
+            unit, moisture = case.get("weight_unit") or "lb", case.get("weight_moisture")
+            settings["scale_ticket"] = {
+                "value": case.get("grower_weight"), "unit": unit,
+                "basis": case.get("weight_basis") or ("wet" if moisture is not None else "dry"),
+                "moisture_pct": moisture, "note": None,
+                "area_ac": case.get("weight_area_ac") if unit == "bu/ac" else None, "test_weight_lb_bu": bushel}
+        else:
+            out += ["--grower-bushel-weight", str(bushel)]
+    if which == 0 and settings:
+        path = os.path.join(folder, "oced_settings.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(settings, f)
+        out += ["--settings", path]
     return out
 
 

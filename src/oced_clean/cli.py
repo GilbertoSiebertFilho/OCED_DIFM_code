@@ -107,6 +107,10 @@ def parser() -> argparse.ArgumentParser:
                    "when the ticket gives it (wet basis only)")
     c.add_argument("--weight-area-ac", type=float, default=None, metavar="AC", help="with --weight-unit bu/ac: the "
                    "acres the grower's yield is over (default: the boundary's area)")
+    c.add_argument("--grower-bushel-weight", type=float, default=None, metavar="LB", help="with --grower-weight: what "
+                   "a bushel of the grower weighs, lb/bu. A weight in bu or bu/ac is then converted through its mass "
+                   "(leave it out for trade bushels, compared as given); a weight in lb, kg or t is compared as a "
+                   "mass anyway and only reported in that bushel")
     c.add_argument("--combine-factor", choices=list(api.FACTOR_METHODS), default=None, metavar="METHOD",
                    help="after the cleaning, several combines: compute OCED's combine factor and apply it where it is "
                         "proven. METHOD: auto (the paired cells where the combines met on interleaved or mixed "
@@ -151,6 +155,7 @@ def _run_clean(a) -> int:
         flow_shift=a.flow_shift, group_by=a.group_by,
         grower_weight=a.grower_weight, weight_unit=a.weight_unit, weight_basis=a.weight_basis,
         weight_moisture=a.weight_moisture, weight_area_ac=a.weight_area_ac,
+        grower_bushel_weight=a.grower_bushel_weight,
         combine_factor=a.combine_factor or False, reference_combine=a.reference_combine, difm_yield=a.difm_yield,
         tag=a.tag, cleanup=a.cleanup, log=_log(a))
     if a.json:

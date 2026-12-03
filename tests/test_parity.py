@@ -89,6 +89,20 @@ def test_grower_weight_without_its_basis(field, tmp_path, capsys):
     assert r.summary["adjustment"]["grower_weight"]["basis"] == "wet"
 
 
+def test_growers_bushel_weight(field, tmp_path, capsys):
+    """The grower's own bushel weight travels in the ticket, where the OCED app puts it; OCED's command line takes
+    the same ticket from its settings file. Made-up bushels of a made-up weight, at a made-up moisture."""
+    ticket = tmp_path / "ticket.json"
+    ticket.write_text(json.dumps({"scale_ticket": {"value": 1900.0, "unit": "bu", "basis": "wet", "moisture_pct": 15.0,
+                                                   "note": None, "area_ac": None, "test_weight_lb_bu": 63.0}}),
+                      encoding="utf-8")
+    r = _same_as_oceds_command_line(
+        [field["shp"]], field["boundary"], tmp_path, cli_extra=["--settings", str(ticket)],
+        grower_weight=1900.0, weight_unit="bu", weight_moisture=15.0, grower_bushel_weight=63.0, difm_yield="monitor")
+    W = r.summary["adjustment"]["grower_weight"]
+    assert r.yield_column == "Yld_Level" and W["growers_bushels_converted"] is True and W["basis"] == "wet"
+
+
 def test_manual_import_values(field, tmp_path, capsys):
     """SMS's Processing Settings typed by hand: manual swath and moisture, start / stop delay, flow shift."""
     r = _same_as_oceds_command_line(

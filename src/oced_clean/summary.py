@@ -11,7 +11,8 @@ Layout of the summary (README has the same list with an example):
     boundary    the file, its area, whether it is a trial design
     cleaning    the method's fixed rules, the groups, and `steps`: one row per step in the order they ran
     result      the clean file: readings, area, mean and area-weighted average of the yield column, the column to map
-    adjustment  what was done after the cleaning: the combine factor and the grower's weight, when asked for
+    adjustment  what was done after the cleaning: the combine factor and the grower's weight (with its moisture and
+                the grower's bushel weight), when asked for
     difm_file   the shapefile for DIFM: which yield it carries (adjusted | monitor), its fields, the writer's notes
     columns     which column of the full clean file holds what
     files       the paths
@@ -199,9 +200,12 @@ def _adjustment(R: dict, adj: dict | None) -> dict:
     the method asked for and used, the reference combine, the factor applied to every combine (1 = none) and the
     engine's sentence on each. grower_weight (None when none was given): the weight as given and in lb and bu, the
     bushel it was converted with, the monitor's total it was compared with, the level factor (the weight / that
-    total; after the combine factor when one was applied). `column` is the adjusted yield of the full clean file and
-    `what` the engine's description of it as a product (adj = the engine's own account of the adjustment,
-    engine/difm.py adjustment_of); both None when nothing was applied."""
+    total; after the combine factor when one was applied); the grower's own bushel weight and what it did (bushels
+    given converted through their mass, or a weight in lb / kg / t only reported in that bushel); a wet weight at the
+    dry moisture; and what the leveled yield adds up to, over every reading in the boundary (the weight) and over the
+    readings of the clean file (less: the grain of the readings the cleaning removed). `column` is the adjusted
+    yield of the full clean file and `what` the engine's description of it as a product (adj = the engine's own
+    account of the adjustment, engine/difm.py adjustment_of); both None when nothing was applied."""
     S = R.get("settings") or {}
     Ms, M = S.get("machines") or {}, R.get("machines") or {}
     factor = None
@@ -220,8 +224,20 @@ def _adjustment(R: dict, adj: dict | None) -> dict:
                   "area_from": L.get("ticket_area_source"), "weight_lb": L.get("ticket_lb"),
                   "weight_bu": L.get("ticket_bu"), "bushel_lb": L.get("test_weight_used"),
                   "bushel_from": L.get("test_weight_source"), "compared_on": L.get("comparison_basis"),
+                  # the grower's own bushel weight (grower_bushel_weight) and what the engine did with it
+                  "growers_bushel_lb": T.get("test_weight_lb_bu"),
+                  "weight_bu_in_growers_bushel": L.get("ticket_bu_grower"),
+                  "growers_bushels_converted": bool(L.get("grower_bushels_applied")),
+                  # a wet weight with its moisture: the same weight at the dry moisture of the import
+                  "weight_bu_at_dry_moisture": L.get("ticket_bu_at_standard"),
+                  "weight_bu_compared": L.get("ticket_compared_bu", L.get("ticket_bu")),
                   "monitor_total_bu": L.get("export_total_bu"), "level_factor": L.get("factor"),
                   "level_factor_after_combine_factor": L.get("factor_harmonised"),
+                  # what the leveled yield adds up to: over every reading in the boundary, and in the clean file
+                  "leveled_total_bu": L.get("yld_level_integral_bu"),
+                  "clean_file_total_bu": L.get("clean_file_level_sum_bu"),
+                  "clean_file_vs_weight_pct": L.get("clean_file_level_vs_ticket_pct"),
+                  "caption": L.get("ticket_caption"),
                   "column": R.get("level_column_for_difm")}
     return {"combine_factor": factor, "grower_weight": weight, "column": (adj or {}).get("column"),
             "what": (adj or {}).get("what")}
@@ -391,8 +407,18 @@ def as_text(S: dict) -> str:
                  + f" (reference {F['reference']})")
     W = A.get("grower_weight")
     if W:
-        L.append(f"grower's weight {_n(W['value'], 2)} {W['unit']} ({W['basis']} basis) = {_n(W['weight_bu'], 1)} bu "
-                 f"against the monitor's {_n(W['monitor_total_bu'], 1)} bu: level factor {_n(W['level_factor'], 4)}")
+        at_dry = W.get("weight_bu_at_dry_moisture")
+        L.append(f"grower's weight {_n(W['value'], 2)} {W['unit']} ({W['basis']} basis"
+                 + (f", {_n(W['moisture_pct'], 2)} % moisture" if W.get("moisture_pct") is not None else "")
+                 + f") = {_n(W['weight_bu'], 1)} bu "
+                 + (f"= {_n(at_dry, 1)} bu at the dry moisture, " if at_dry is not None else "")
+                 + f"against the monitor's {_n(W['monitor_total_bu'], 1)} bu: level factor {_n(W['level_factor'], 4)}")
+        if W.get("growers_bushel_lb") is not None:
+            L.append(f"                grower's bushel weight {_n(W['growers_bushel_lb'], 2)} lb/bu: "
+                     + ("the bushels given were converted through their mass" if W.get("growers_bushels_converted")
+                        else (f"{_n(W['weight_bu_in_growers_bushel'], 1)} bu in that bushel, reported only (the weight "
+                              "is compared as a mass)" if W.get("weight_bu_in_growers_bushel") is not None
+                              else "the same as the file's bushel")))
     D = S.get("difm_file")
     if D:
         L.append(f"for DIFM     {S['files']['difm_zip']}")

@@ -30,7 +30,7 @@ comes from.
 ## Status
 
 3 December 2026. The package carries the engine of **OCED 0.4.5** (commit `1fac54b`; `oced-clean version` prints
-it). Package version 0.2.0.
+it). Package version 0.3.0.
 
 | Part | State |
 |---|---|
@@ -43,7 +43,17 @@ it). Package version 0.2.0.
 | An upload of this package's shapefile for DIFM to the platform | not done yet |
 | Linux, and Python 3.10 to 3.13 | not run: see [Limits](#limits) and [Open questions](#open-questions-for-the-integration) |
 
-What changed from the previous version of this package (OCED 0.3.0 inside), all of it OCED's own change:
+What 0.3.0 adds to 0.2.0 (the engine is the same):
+
+- **The grower's bushel weight** can be given with the grower's weight: `grower_bushel_weight` /
+  `--grower-bushel-weight`, the "Bushel weight (lb/bu)" box of the grower's weight in the OCED app. With the weight
+  and its moisture, which were there already, everything the grower gives can now be passed, and every piece of it
+  is optional: see [What the grower gives](#what-the-grower-gives-all-of-it-optional).
+- The summary's `adjustment.grower_weight` says more: the weight at the dry moisture, the weight in the grower's
+  bushel, and what the leveled yield adds up to over the readings in the boundary and in the clean file.
+- `tests/test_grower_values.py` holds each of these values to what this page says it does.
+
+What changed in 0.2.0 from the version before it (OCED 0.3.0 inside), all of it OCED's own change:
 
 - **A point export is imported as SMS's generic import of a point file**: no minimum and no maximum yield, every
   reading kept (OCED 0.3.1). Before, the product's minimum and maximum were applied. Raw monitor data is imported as
@@ -166,6 +176,16 @@ oced-clean clean upload.zip --boundary boundary.geojson --out work/job_124 --gro
 ```
 
 `difm_yield="monitor"` / `--difm-yield monitor` keeps the monitor's yield in the file whatever was adjusted.
+
+Everything the grower gives is optional. Pass what is known and leave the rest out (the numbers below are made up;
+see [What the grower gives](#what-the-grower-gives-all-of-it-optional)):
+
+```python
+result = oced_clean.clean_yield(["upload.zip"], "boundary.geojson", "work/job_125",
+                                grower_weight=25_000, weight_unit="bu",      # the weight of the field
+                                weight_moisture=15.2,                        # the moisture of the weighed grain
+                                grower_bushel_weight=62.5)                   # what one of those bushels weighs, lb
+```
 
 For a shell script or a job runner, `--json` prints one JSON document on standard output and sends the progress
 lines to standard error:
@@ -308,7 +328,7 @@ readings are kept or any column of the monitor: each adds a column to the full c
 | Adjustment | Asked for with | What it does | Column added |
 |---|---|---|---|
 | Combine factor | `combine_factor=True` (several combines) | Compares the combines where they harvested side by side and, where the difference is proven, multiplies the dry yield of each combine by its factor, the reference combine staying at 1. | `Yld_Harm` |
-| Grower's weight | `grower_weight=...` | Level factor = the grower's weight / the monitor's total over the same readings, compared as a mass. The dry yield (after the combine factor, when one was applied) is multiplied by it, so the map adds up to the weight. | `Yld_Level` |
+| Grower's weight | `grower_weight=...` | Level factor = the grower's weight / the monitor's total over every reading inside the boundary, compared as a mass. The dry yield (after the combine factor, when one was applied) is multiplied by it. | `Yld_Level` |
 
 The combine factor is applied only when OCED's own conditions hold; they are the engine's, not parameters here. In
 short, with the default method (`auto`): the combines met on interleaved or mixed passes, the factor differs from 1
@@ -318,10 +338,42 @@ apart; the grower's weight then levels the whole field. `combine_factor="machine
 whole-field means anyway, which OCED marks as a red light. `summary["adjustment"]` gives the factor of every
 combine and the engine's sentence on why it was or was not applied.
 
-The grower's weight is the scale ticket of the field: `weight_unit` lb, kg, t (metric tonne), bu or bu/ac;
-`weight_basis` dry (already at the dry moisture) or wet (as harvested), and when it is not given, OCED's rule: wet
-when `weight_moisture` is given, dry otherwise; `weight_moisture` when the ticket gives it.
-A weight is compared as a mass, in the bushel of the file itself.
+#### What the grower gives (all of it optional)
+
+The weight of the field, the moisture of the weighed grain and the bushel weight are not always known. Each one is
+its own option: pass what is known and leave the rest out (`None`). Nothing has to be invented, and a run with none
+of them is the SMS 3-sigma sequence alone.
+
+| What is known | Option | What it does | When it is left out |
+|---|---|---|---|
+| The weight of the field (scale tickets, the grain cart) | `grower_weight`, with `weight_unit`: `lb`, `kg`, `t` (metric tonne), `bu`, or `bu/ac` (the grower's yield per acre, made a total with the boundary's acres or `weight_area_ac`) | The map is leveled to it: `Yld_Level` = the dry yield × the level factor, and the shapefile for DIFM carries that yield. | Nothing is leveled. The shapefile for DIFM carries the monitor's yield. |
+| The moisture of the weighed grain, % | `weight_moisture` | The weight is brought to the dry moisture of the map before it is compared: × (100 − moisture) / (100 − dry moisture). Grain weighed drier than the dry moisture stays as weighed, which is the rule of the map's own dry yield. | The weight is taken as already at the dry moisture (`weight_basis` `"dry"`, the default without a moisture). `weight_basis="wet"` without a moisture compares it with the monitor's wet total. |
+| The grower's bushel weight, lb/bu (a grain analysis, an elevator's test weight) | `grower_bushel_weight` | A weight in `bu` or `bu/ac` is then bushels of that weight: it is converted through its mass (bu × this weight / the bushel weight of the file) before it is compared. A weight in `lb`, `kg` or `t` is a mass and is compared as a mass whatever the bushel: no number changes, and the summary reports the weight in that bushel. | Bushels are compared as given: trade bushels (a weight divided by the standard bushel). |
+| The bushel weight and the dry moisture the map itself is to be in | `weight_to_volume`, `dry_moisture`: values of the [import](#1-import-as-sms), with or without a weight | Every reading's dry yield is computed again from its wet mass and its moisture with these two values. | The values SMS gives the source (the crop definition of a John Deere file, SMS's product table otherwise). |
+
+There are two bushel weights, with two jobs. `weight_to_volume` is the bushel of the **map**: at 62 lb/bu instead of
+60, every bu/ac of the file is smaller by 60 / 62, weight or no weight. `grower_bushel_weight` is the bushel of the
+**grower's weight**: it says how much grain the grower's bushels are and never changes the bushel the map is written
+in. When a grain analysis is to rule the map as well, give its value to both; the grower's bushels then are the
+file's bushels and are compared as they are.
+
+How the weight is compared: always as a mass, in the bushel of the file. The level factor is the weight divided by
+the monitor's total of the field: every reading inside the boundary counts, also those the cleaning then removes
+and those the import left out below its minimum yield. So the leveled yield adds up to the weight over all those
+readings, and the clean file, which holds the kept readings only, adds up to less by the grain of the others.
+`summary["adjustment"]["grower_weight"]` has every number: the weight in lb and in bu, the bushel used, the weight
+at the dry moisture, the monitor's total, the level factor, what the leveled yield adds up to (`leveled_total_bu`,
+`clean_file_total_bu`, `clean_file_vs_weight_pct`) and the engine's one-line account of the conversion (`caption`).
+
+The engine warns in `summary["warnings"]` when the grower's values need a person to look: the readings outside the
+boundary carry grain (the weight is taken as the boundary's; the warning gives the level factor it would be if the
+weight covers every reading), a yield per acre is over other acres than the ground harvested, the grower's bushels
+and the file's weigh differently, or a point file was made with another bushel weight than the one given to the
+import.
+
+`weight_basis` can be given as `"dry"` or `"wet"`; without it, OCED's rule applies: wet when `weight_moisture` is
+given, dry otherwise. A moisture, acres or a bushel weight without `grower_weight` is refused with a message, because
+they describe the weight.
 
 **Which yield goes to DIFM** is `difm_yield`:
 
@@ -464,7 +516,7 @@ removed the reading: `S0`, `S2`, `S3`, `S4`, `S5a` ...). The readings outside th
 test data (two made-up combines); every number in it is invented.
 
 ```
-oced-clean 0.2.0 (OCED engine 0.4.5, commit ............)
+oced-clean 0.3.0 (OCED engine 0.4.5, commit ............)
 input        Point export · Synthetic_two_combines.shp · 5,412 points
 import       5,412 of 5,412 readings; product wheat; weight to volume 60.00 lb/bu; dry moisture 13.50 %; ...
 boundary     boundary.geojson (33.17 ac)
@@ -501,7 +553,7 @@ The keys of the summary:
 | `cleaning.steps[]` | one row per step and group, in the order they ran: `step`, `name`, `group`, `attribute`, `unit`, `readings_before`, `mean`, `sd`, `lower`, `upper`, `removed`, `remaining`, and for S3 to S5 `sd_after`, `sd_drop_pct`, `no_value` |
 | `cleaning.combines[]` | per combine: `readings`, `kept`, `days`, `mean_dry_yield` |
 | `result` | `yield_column`, `readings`, `area_ac`, `mean`, `average_area_weighted` (total / area, the "Avg. Yield" of an SMS summary), `median`, `sd`, `min`, `max`, `coordinate_system`, `added_columns`, `swath_changes` |
-| `adjustment` | what was done after the cleaning. `combine_factor` (`null` when not asked for): `method_asked`, `method_used`, `reference`, `factors` (per combine; 1 = none), `applied`, `decision` (the engine's sentence per combine). `grower_weight` (`null` when none was given): the weight as given, `weight_lb`, `weight_bu`, `bushel_lb`, `monitor_total_bu`, `level_factor`, `level_factor_after_combine_factor`. `column`: the adjusted yield of the full clean file, and `what`: the engine's description of it as a product; both `null` when nothing was applied |
+| `adjustment` | what was done after the cleaning. `combine_factor` (`null` when not asked for): `method_asked`, `method_used`, `reference`, `factors` (per combine; 1 = none), `applied`, `decision` (the engine's sentence per combine). `grower_weight` (`null` when none was given): the weight as given (`value`, `unit`, `basis`, `moisture_pct`, `area_ac`), `weight_lb`, `weight_bu` (in the bushel of the file, `bushel_lb`, taken from `bushel_from`), `compared_on`, `weight_bu_at_dry_moisture` (a wet weight with its moisture; else `null`), `weight_bu_compared`, `growers_bushel_lb` (the grower's bushel weight as given), `weight_bu_in_growers_bushel`, `growers_bushels_converted` (`true` when bushels given were converted through their mass), `monitor_total_bu`, `level_factor`, `level_factor_after_combine_factor`, `leveled_total_bu` (the leveled yield over every reading in the boundary), `clean_file_total_bu` and `clean_file_vs_weight_pct` (the same over the clean file, and its distance from the weight), `caption` (the engine's line on the conversion). `column`: the adjusted yield of the full clean file, and `what`: the engine's description of it as a product; both `null` when nothing was applied |
 | `difm_file` | the shapefile for DIFM: `zip` (its name), `zip_bytes`, `yield` (`adjusted` or `monitor`), `yield_asked`, `label` and `line` (the engine's words for which yield it is), `yield_column_of_the_clean_file`, `readings_adjusted`, `factor` (min, max, mean of the per-reading factor), `layout`, `readings`, `fields`, `filled_from_the_import`, `date_from`, `readings_without_date`, `readings_without_yield`, and the writer's `notes` and `warnings` |
 | `columns` | which column of the full clean file holds what, with its unit: `yield_volume_dry` (the monitor's), `yield_volume_dry_adjusted` (only when something was adjusted), `yield_mass_dry`, `yield_volume_wet`, `yield_mass_wet`, `moisture`, `swath_width`, `distance`, `speed`, `heading`, `duration`, `time`, `elevation`, `harvester_id`, `dataset`. The shapefile for DIFM needs no such list: its columns are always the eighteen above |
 | `files` | the paths of the shapefile for DIFM (`difm_zip`), of the full clean and flagged files and of the engine's record |
@@ -555,6 +607,14 @@ Notes for the integration:
 - **Monitor or adjusted yield.** The mapping above is the same for both files: the adjusted yield is in the same
   columns. When the platform has the grower's weight of the field, pass it as `grower_weight`; with several
   combines, `combine_factor=True`. Keep `result.difm_yield` with the job, so a report can say which yield it used.
+- **What the grower gives.** Three boxes can sit beside the upload, none of them required: the weight of the field
+  with its unit, the moisture of the weighed grain, and the bushel weight. Pass every box that was filled and `None`
+  for an empty one: `grower_weight` and `weight_unit`, `weight_moisture`, `grower_bushel_weight`. With the weight box
+  empty nothing is leveled, and a moisture or a bushel weight sent without it is refused (`CleaningError`, with the
+  reason). A bushel weight or a dry moisture that is to rule the map itself, with or without a weight, goes to the
+  import instead: `weight_to_volume`, `dry_moisture`. The table under
+  [What the grower gives](#what-the-grower-gives-all-of-it-optional) says what each value does to the numbers; show
+  `summary["warnings"]` to the user, because that is where the engine says when a weight does not fit the readings.
 - **Harvester id.** The SMS export layout has no column for the combine, so the shapefile for DIFM has none. Its
   `Dataset` column is the task or log of the reading, which names one combine, but not as an id (for an Operations
   Center export it is the combine itself). The combine of every reading is in `Machine` of the full clean file (its
@@ -624,8 +684,9 @@ is cleaned. In Python: `oced_clean.inspect_upload(inputs, work_dir, boundary)`.
 | `grower_weight` | `--grower-weight VALUE` | none | adjustment: the weight the grower got for the field, in `weight_unit` |
 | `weight_unit` | `--weight-unit` | `lb` | `lb`, `kg`, `t` (metric tonne), `bu`, `bu/ac` (the grower's yield per acre) |
 | `weight_basis` | `--weight-basis` | wet with `weight_moisture`, else dry | `dry` (already at the dry moisture) or `wet` (as harvested) |
-| `weight_moisture` | `--weight-moisture PCT` | none | moisture of the weighed grain, when the ticket gives it (wet basis only) |
+| `weight_moisture` | `--weight-moisture PCT` | none | moisture of the weighed grain, when the ticket gives it (wet basis only): the weight is brought to the dry moisture before it is compared |
 | `weight_area_ac` | `--weight-area-ac AC` | the boundary's area | with `bu/ac`: the acres the grower's yield is over |
+| `grower_bushel_weight` | `--grower-bushel-weight LB` | none | what a bushel of the grower weighs, lb/bu: a weight in `bu` or `bu/ac` is converted through its mass (leave it out for trade bushels); a weight in `lb`, `kg` or `t` is only reported in that bushel |
 | `combine_factor` | `--combine-factor METHOD` | off | adjustment, several combines: `True` / `auto`, or `cells`, `track`, `point`, `machine` |
 | `reference_combine` | `--reference-combine ID` | most kept readings | the combine the others are brought to |
 | `difm_yield` | `--difm-yield` | adjusted when something was adjusted | the yield in the shapefile for DIFM: `monitor` or `adjusted` |
@@ -657,7 +718,7 @@ bug or a broken file.
 | Fewer than 30 readings left after the cleaning | `ValueError` naming the step that removed the most; no clean file |
 | The boundary file holds several field boundaries | `CleaningError` asking for `boundary_feature` |
 | An unknown `product`, a setting out of range | `ValueError` |
-| An adjustment option that does not fit (`difm_yield="adjusted"` with no weight and no combine factor, a moisture with a dry-basis weight, an unknown unit or method) | `CleaningError`, before anything is read or written |
+| An adjustment option that does not fit (`difm_yield="adjusted"` with no weight and no combine factor, a moisture with a dry-basis weight, a moisture, acres or a bushel weight without a weight, an unknown unit or method) | `CleaningError`, before anything is read or written |
 
 Command line: exit code 0 = done; 2 = one of the above (one line on standard error; with `--json` also
 `{"ok": false, "error": ..., "error_type": ...}` on standard output); 3 = unexpected error, with the traceback in
@@ -718,7 +779,8 @@ repository, and none may be added.
 | `tests/test_difm_file.py` | the shapefile for DIFM: the eighteen columns in order, their DBF types read from the file header, the two date fields, the `.prj`, the zip and its name, and that it holds the readings and values of the full clean file. The adjusted file: `Yld_Vol_Dr` is the adjusted column, the three other yield columns carry the same factor reading by reading, and every other field is byte for byte the monitor file's. The monitor file of a run with a grower's weight: the same records as the file of a run without one |
 | `tests/test_rules.py` | the rules, against a second statement of them written in `tests/helpers.py`: order, mean ± 3 SD recomputed before every step, the 25 % rule, one unit per combine, per task, per field |
 | `tests/test_raw_formats.py` | one synthetic upload per format through the whole route: `.cn1` card (also in capitals, also zipped), Gen4 `.jdl` logs, GreenStar 3 card, ISOXML task data (also zipped), Operations Center export by section |
-| `tests/test_parity.py` | `clean_yield` against the engine's own command line: the clean and flagged shapefiles byte for byte, for every format, with a grower's weight (also without its basis) and a combine factor, with SMS's manual import values, and a card whose second task has a few readings inside the boundary (left out and said) |
+| `tests/test_parity.py` | `clean_yield` against the engine's own command line: the clean and flagged shapefiles byte for byte, for every format, with a grower's weight (also without its basis, also with its moisture and the grower's bushel weight) and a combine factor, with SMS's manual import values, and a card whose second task has a few readings inside the boundary (left out and said) |
+| `tests/test_grower_values.py` | what the grower gives, each piece alone and all together: without any of it the run is the cleaning alone; the weight alone levels the map by one factor and leaves the cleaning as it was; what the leveled yield adds up to; the moisture of the weighed grain shrinks the weight to the dry moisture, one-sided; the grower's bushel weight changes no number with a weight in lb and converts bushels through their mass; the bushel weight and dry moisture of the map recompute every reading's dry yield |
 | `tests/test_errors.py` | every refusal in the table above |
 | `tests/test_cli.py` | the command line, `--json`, the exit codes |
 | `tests/test_lean.py` | a run loads no plotting, PDF or image library and writes no figure |
@@ -746,7 +808,9 @@ was run with the crop given (and for raw data its weight to volume and dry moist
 them ran again with the package's defaults (no crop, weight or moisture given, `group_by` automatic). Single
 uploads ran with other options: grouped by task and by field, a grower's weight (dry, wet with its moisture, and as
 bu/ac), the combine factor, the monitor's yield asked for with an adjustment, and SMS's manual import values.
-Python 3.14 on Windows 11.
+With package 0.3.0 the same day: a grower's weight with the grower's bushel weight (bushels converted through
+their mass, with the moisture of the weighed grain; a weight in lb together with the combine factor; and a yield per
+acre with one bushel weight for the map and for the grower), identical again. Python 3.14 on Windows 11.
 
 ```bash
 python tools/check_equivalence.py --oced ../OCED --cases local/cases.json --work local/equivalence
